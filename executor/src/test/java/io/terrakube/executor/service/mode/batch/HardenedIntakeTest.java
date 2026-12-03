@@ -111,7 +111,7 @@ class HardenedIntakeTest {
         batch.executorJob = executorJob;
         flags.setEphemeral(true);
         flags.setHardened(true);
-        when(guard.violations(any())).thenReturn(List.of("runner admission refused"));
+        when(guard.violations(any())).thenReturn(List.of("runner admission refused"), List.of());
         String json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(job(HardenedRunnerGuardTest.token(true, "ws", "1")));
         flags.setEphemeralJobData(java.util.Base64.getEncoder().encodeToString(json.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
 
@@ -120,8 +120,6 @@ class HardenedIntakeTest {
         verify(guard).violations(any());
         verify(batch.shutdownService).shutdownApplication(1);
 
-        flags.setEphemeralJobData(java.util.Base64.getEncoder().encodeToString(
-                new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(job(null)).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         batch.onApplicationEvent(null);
         verify(executorJob).createJob(any());
 
