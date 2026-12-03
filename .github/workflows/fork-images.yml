@@ -37,12 +37,15 @@ jobs:
         run: |
           mvn --batch-mode --no-transfer-progress -pl common -am -Drevision="$GITHUB_SHA" -Dmaven.test.skip=true install
           mvn --batch-mode --no-transfer-progress -pl api,executor,registry -am -Drevision="$GITHUB_SHA" -Dmaven.test.skip=true spring-boot:build-image
-          docker build --build-arg "SOURCE_IMAGE=executor:$GITHUB_SHA" -t "executor:$GITHUB_SHA" - <<'DOCKERFILE'
+          runtime_user=$(docker image inspect --format '{{.Config.User}}' "executor:$GITHUB_SHA")
+          [[ "$runtime_user" =~ ^[1-9][0-9]*(:[1-9][0-9]*)?$ ]]
+          docker build --build-arg "RUNTIME_USER=$runtime_user" --build-arg "SOURCE_IMAGE=executor:$GITHUB_SHA" -t "executor:$GITHUB_SHA" - <<'DOCKERFILE'
           ARG SOURCE_IMAGE
           FROM ${SOURCE_IMAGE}
           USER root
           RUN apt-get update && apt-get install -y --no-install-recommends git jq curl && rm -rf /var/lib/apt/lists/*
-          USER cnb
+          ARG RUNTIME_USER
+          USER ${RUNTIME_USER}
           DOCKERFILE
       - name: Publish images
         env:
