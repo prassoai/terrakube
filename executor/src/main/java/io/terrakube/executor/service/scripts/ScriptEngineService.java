@@ -114,6 +114,9 @@ public class ScriptEngineService {
     private void createToolsDirectory(File terraformWorkingDir, TerraformJob terraformJob) throws IOException {
         FileUtils.deleteDirectory(getToolsRepository(terraformWorkingDir));
         FileUtils.forceMkdir(getToolsRepository(terraformWorkingDir));
+        if (toolsRepository.isBlank()) {
+            return;
+        }
         String privateRepositoryType = "PUBLIC";
         privateRepositoryType = terraformJob.getEnvironmentVariables().getOrDefault("TERRAKUBE_PRIVATE_EXTENSION_REPO_TYPE", privateRepositoryType);
         String privateRepositoryToken = terraformJob.getEnvironmentVariables().getOrDefault("TERRAKUBE_PRIVATE_EXTENSION_REPO_TOKEN", null);
