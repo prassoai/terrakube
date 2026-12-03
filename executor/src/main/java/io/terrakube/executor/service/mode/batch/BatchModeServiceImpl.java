@@ -55,7 +55,7 @@ public class BatchModeServiceImpl implements ApplicationListener<ContextRefreshe
                 String batchJob = executorFlagsProperties.isHardened() ? encryptedBatchJob : encryptionService.decrypt(encryptedBatchJob);
                 TerraformJob terraformJob = new ObjectMapper().readValue(batchJob, TerraformJob.class);
                 if (!admit(terraformJob)) {
-                    shutdownService.shutdownApplication();
+                    shutdownService.shutdownApplication(1);
                     return;
                 }
                 log.info("Creating ephemeral job....");
