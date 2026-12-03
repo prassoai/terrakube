@@ -9,6 +9,7 @@ import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.job.step.Step;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 
 import java.util.EnumSet;
 import java.util.Map;
@@ -44,12 +45,14 @@ public class RunnerJobGuard {
         return step(claims).map(step -> step.getStatus() == JobStatus.running).orElse(false);
     }
 
-    @Transactional(readOnly = true)
+    // Elide authorizes each field of a PATCH as it mutates the managed entity. Read the
+    // committed state so writing terminal status cannot invalidate the rest of that report.
+    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
     public boolean stepStartingOrRunning(Map<String, Object> claims) {
         return step(claims).map(step -> STARTING_OR_RUNNING.contains(step.getStatus())).orElse(false);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
     public boolean stepReporting(Map<String, Object> claims) {
         Optional<Step> own = step(claims);
         if (own.isEmpty()) {

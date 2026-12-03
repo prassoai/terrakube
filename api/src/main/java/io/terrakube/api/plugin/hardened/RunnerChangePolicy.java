@@ -11,6 +11,7 @@ import io.terrakube.api.rs.job.JobStatus;
 import io.terrakube.api.rs.job.step.Step;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.EnumSet;
 import java.util.Map;
@@ -18,6 +19,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+@Slf4j
 @Component
 @ConditionalOnProperty(prefix = "io.terrakube.hardened", name = "enabled", havingValue = "true")
 public class RunnerChangePolicy {
@@ -40,6 +42,7 @@ public class RunnerChangePolicy {
 
     public boolean canChangeJob(Map<String, Object> claims, Job job, Optional<ChangeSpec> change) {
         if (!guard.stepReporting(claims)) {
+            log.warn("Runner report refused by stepReporting for job {} step {}", claims.get(RunnerToken.CLAIM_JOB_ID), claims.get(RunnerToken.CLAIM_STEP_ID));
             return false;
         }
         if (change.isEmpty()) {
@@ -50,7 +53,7 @@ public class RunnerChangePolicy {
         String organizationId = RunnerToken.claim(claims, RunnerToken.CLAIM_ORGANIZATION_ID);
         String workspaceId = RunnerToken.claim(claims, RunnerToken.CLAIM_WORKSPACE_ID);
         String jobId = RunnerToken.claim(claims, RunnerToken.CLAIM_JOB_ID);
-        return switch (change.get().getFieldName()) {
+        boolean allowed = switch (change.get().getFieldName()) {
             case "status" -> modified instanceof JobStatus status && JOB_STATUS_WRITES.contains(status)
                     && original != JobStatus.waitingApproval;
             case "commitId" -> original == null || Objects.equals(original, modified);
@@ -61,6 +64,12 @@ public class RunnerChangePolicy {
                     String.format("https://%s/tfstate/v1/organization/%s/workspace/%s/jobId/%s/step/", hostname, organizationId, workspaceId, jobId));
             default -> false;
         };
+        if (!allowed) {
+            log.warn("Runner report refused for job {} step {} field {} type {}", claims.get(RunnerToken.CLAIM_JOB_ID),
+                    claims.get(RunnerToken.CLAIM_STEP_ID), change.get().getFieldName(),
+                    modified == null ? "null" : modified.getClass().getSimpleName());
+        }
+        return allowed;
     }
 
     private static String phase(Map<String, Object> claims) {
@@ -107,13 +116,14 @@ public class RunnerChangePolicy {
 
     public boolean canChangeStep(Map<String, Object> claims, Step step, Optional<ChangeSpec> change) {
         if (!guard.stepStartingOrRunning(claims)) {
+            log.warn("Runner report refused by stepStartingOrRunning for job {} step {}", claims.get(RunnerToken.CLAIM_JOB_ID), claims.get(RunnerToken.CLAIM_STEP_ID));
             return false;
         }
         if (change.isEmpty()) {
             return true;
         }
         Object modified = change.get().getModified();
-        return switch (change.get().getFieldName()) {
+        boolean allowed = switch (change.get().getFieldName()) {
             case "status" -> modified instanceof JobStatus status && STEP_STATUS_WRITES.contains(status);
             case "executionPhase" -> !phase(claims).isEmpty() && phase(claims).equals(modified);
             case "executionDurationMs", "deliveryRevision", "deliveryTimestamp" ->
@@ -126,5 +136,11 @@ public class RunnerChangePolicy {
                     RunnerToken.claim(claims, RunnerToken.CLAIM_JOB_ID), step.getId()));
             default -> false;
         };
+        if (!allowed) {
+            log.warn("Runner report refused for job {} step {} field {} type {}", claims.get(RunnerToken.CLAIM_JOB_ID),
+                    claims.get(RunnerToken.CLAIM_STEP_ID), change.get().getFieldName(),
+                    modified == null ? "null" : modified.getClass().getSimpleName());
+        }
+        return allowed;
     }
 }
