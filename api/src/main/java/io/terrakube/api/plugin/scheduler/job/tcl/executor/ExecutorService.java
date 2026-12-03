@@ -296,7 +296,7 @@ public class ExecutorService {
                     job.getId(), stepId));
         }
         try {
-            if (executorContext.getRunnerToken() != null || isEphemeralExecutorEnabled(executorContext.getEnvironmentVariables())) {
+            if ((runnerTokenService != null && runnerTokenService.isEnabled()) || isEphemeralExecutorEnabled(executorContext.getEnvironmentVariables())) {
                 ephemeralExecutorService.send(job, executorContext);
             } else {
                 persistentExecutorService.send(job, executorContext);

@@ -5,6 +5,7 @@ import io.terrakube.api.repository.WorkspaceRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.workspace.Workspace;
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -44,6 +45,7 @@ class RunnerStateAccessTest {
 
     @BeforeEach
     void setup() {
+        ReflectionTestUtils.setField(stateService, "runnerJobGuard", runnerJobGuard);
         when(runnerJobGuard.jobActive(any())).thenReturn(true);
         own = workspace(org, false, null);
         sharedWithOwn = workspace(org, false, "x, " + own.getId());

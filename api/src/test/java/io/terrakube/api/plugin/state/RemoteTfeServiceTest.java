@@ -180,6 +180,29 @@ class RemoteTfeServiceTest {
     }
 
     @Test
+    void stateReadsRequireAnActiveRunnerAndAnAuthorizedWorkspace() {
+        RemoteTfeService service = remoteTfeService();
+        service.runnerJobGuard = Mockito.mock(io.terrakube.api.plugin.hardened.RunnerJobGuard.class);
+        Organization organization = organization("sample-org");
+        Workspace own = workspace("own", organization);
+        Workspace target = workspace("target", organization);
+        when(workspaceRepository.findById(own.getId())).thenReturn(Optional.of(own));
+        when(workspaceRepository.findById(target.getId())).thenReturn(Optional.of(target));
+        JwtAuthenticationToken token = new JwtAuthenticationToken(Jwt.withTokenValue("runner")
+                .header("alg", "RS256").claim("iss", "TerrakubeRunner")
+                .claim("organizationId", organization.getId().toString())
+                .claim("workspaceId", own.getId().toString()).build());
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> service.authorizeStateRead(own, token));
+        when(service.runnerJobGuard.jobActive(token.getTokenAttributes())).thenReturn(true);
+        service.authorizeStateRead(own, token);
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> service.authorizeStateRead(target, token));
+        target.setSharedIds(own.getId().toString());
+        service.authorizeStateRead(target, token);
+    }
+
+    @Test
     void runnerTokensAreOrganizationScoped() {
         RemoteTfeService service = remoteTfeService();
         Organization organization = organization("sample-org");
