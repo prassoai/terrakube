@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.storage;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import com.azure.core.util.BinaryData;
 import com.azure.storage.blob.BlobClient;
 import com.azure.storage.blob.BlobContainerClient;
@@ -33,6 +34,8 @@ import static org.mockito.Mockito.*;
 
 class HardenedStorageWritesTest {
 
+    private final StorageRetryMetrics retryMetrics = new StorageRetryMetrics(new SimpleMeterRegistry());
+
     @TempDir
     Path home;
     String previousHome;
@@ -51,7 +54,7 @@ class HardenedStorageWritesTest {
     @Test
     void awsWritesTheSameKeysTheExecutorBackendUsed() {
         S3Client s3 = mock(S3Client.class);
-        StorageTypeService storage = AwsStorageTypeServiceImpl.builder().s3client(s3).bucketName("bucket").build();
+        StorageTypeService storage = AwsStorageTypeServiceImpl.builder().storageRetryMetrics(retryMetrics).s3client(s3).bucketName("bucket").build();
         storage.uploadCurrentState("o", "w", new byte[]{1});
         storage.uploadTerraformPlan("o", "w", "1", "s", new byte[]{2});
         storage.uploadStepOutput("o", "1", "s", new byte[]{3});
@@ -69,14 +72,14 @@ class HardenedStorageWritesTest {
     void awsFailuresPropagate() {
         S3Client s3 = mock(S3Client.class);
         when(s3.putObject(any(PutObjectRequest.class), any(RequestBody.class))).thenThrow(new IllegalStateException("denied"));
-        StorageTypeService storage = AwsStorageTypeServiceImpl.builder().s3client(s3).bucketName("bucket").build();
-        assertThatThrownBy(() -> storage.uploadCurrentState("o", "w", new byte[]{1})).isInstanceOf(IllegalStateException.class);
+        StorageTypeService storage = AwsStorageTypeServiceImpl.builder().storageRetryMetrics(retryMetrics).s3client(s3).bucketName("bucket").build();
+        assertThatThrownBy(() -> storage.uploadCurrentState("o", "w", new byte[]{1})).isInstanceOf(StorageUnavailableException.class).hasRootCauseMessage("denied");
     }
 
     @Test
     void gcpWritesTheGcsBackendLayout() {
         Storage gcs = mock(Storage.class);
-        StorageTypeService storage = GcpStorageTypeServiceImpl.builder().storage(gcs).bucketName("bucket").build();
+        StorageTypeService storage = GcpStorageTypeServiceImpl.builder().storageRetryMetrics(retryMetrics).storage(gcs).bucketName("bucket").build();
         storage.uploadCurrentState("o", "w", new byte[]{1});
         storage.uploadTerraformPlan("o", "w", "1", "s", new byte[]{2});
         storage.uploadStepOutput("o", "1", "s", new byte[]{3});
@@ -97,7 +100,7 @@ class HardenedStorageWritesTest {
         when(service.getBlobContainerClient(anyString())).thenReturn(container);
         when(container.exists()).thenReturn(false, true, true);
         when(container.getBlobClient(anyString())).thenReturn(blob);
-        StorageTypeService storage = AzureStorageTypeServiceImpl.builder().blobServiceClient(service).build();
+        StorageTypeService storage = AzureStorageTypeServiceImpl.builder().storageRetryMetrics(retryMetrics).blobServiceClient(service).build();
 
         storage.uploadCurrentState("o", "w", new byte[]{1});
         storage.uploadTerraformPlan("o", "w", "1", "s", new byte[]{2});
@@ -114,7 +117,7 @@ class HardenedStorageWritesTest {
 
     @Test
     void localWritesAreReadBackByTheExistingReaders() throws Exception {
-        StorageTypeService storage = LocalStorageTypeServiceImpl.builder().build();
+        StorageTypeService storage = LocalStorageTypeServiceImpl.builder().storageRetryMetrics(retryMetrics).build();
         storage.uploadCurrentState("o", "w", "state".getBytes());
         storage.uploadTerraformPlan("o", "w", "1", "s", "plan".getBytes());
         storage.uploadStepOutput("o", "1", "s", "output".getBytes());
@@ -127,7 +130,7 @@ class HardenedStorageWritesTest {
     @Test
     void localFailuresPropagate() throws Exception {
         Files.writeString(home.resolve(".terraform-spring-boot"), "not a directory");
-        StorageTypeService storage = LocalStorageTypeServiceImpl.builder().build();
+        StorageTypeService storage = LocalStorageTypeServiceImpl.builder().storageRetryMetrics(retryMetrics).build();
         assertThatThrownBy(() -> storage.uploadCurrentState("o", "w", List.of().toString().getBytes()))
                 .isInstanceOf(UncheckedIOException.class);
     }
@@ -135,7 +138,7 @@ class HardenedStorageWritesTest {
     @Test
     void awsDistinguishesMissingStateFromErrors() {
         S3Client s3 = mock(S3Client.class);
-        StorageTypeService storage = AwsStorageTypeServiceImpl.builder().s3client(s3).bucketName("bucket").build();
+        StorageTypeService storage = AwsStorageTypeServiceImpl.builder().storageRetryMetrics(retryMetrics).s3client(s3).bucketName("bucket").build();
         when(s3.getObject(any(software.amazon.awssdk.services.s3.model.GetObjectRequest.class), any(software.amazon.awssdk.core.sync.ResponseTransformer.class)))
                 .thenThrow(software.amazon.awssdk.services.s3.model.NoSuchKeyException.builder().build());
         assertThat(storage.readCurrentState("o", "w")).isEmpty();
@@ -159,7 +162,7 @@ class HardenedStorageWritesTest {
     @Test
     void gcpAndAzureDistinguishMissingStateFromErrors() {
         Storage gcs = mock(Storage.class);
-        StorageTypeService gcp = GcpStorageTypeServiceImpl.builder().storage(gcs).bucketName("bucket").build();
+        StorageTypeService gcp = GcpStorageTypeServiceImpl.builder().storageRetryMetrics(retryMetrics).storage(gcs).bucketName("bucket").build();
         assertThat(gcp.readCurrentState("o", "w")).isEmpty();
         com.google.cloud.storage.Blob blob = mock(com.google.cloud.storage.Blob.class);
         when(blob.getContent()).thenReturn("s".getBytes());
@@ -176,7 +179,7 @@ class HardenedStorageWritesTest {
         when(service.getBlobContainerClient(anyString())).thenReturn(container);
         when(container.exists()).thenReturn(true);
         when(container.getBlobClient(anyString())).thenReturn(azureBlob);
-        StorageTypeService azure = AzureStorageTypeServiceImpl.builder().blobServiceClient(service).build();
+        StorageTypeService azure = AzureStorageTypeServiceImpl.builder().storageRetryMetrics(retryMetrics).blobServiceClient(service).build();
         com.azure.storage.blob.models.BlobStorageException notFound = mock(com.azure.storage.blob.models.BlobStorageException.class);
         when(notFound.getStatusCode()).thenReturn(404);
         when(azureBlob.downloadContent()).thenThrow(notFound);
@@ -196,7 +199,7 @@ class HardenedStorageWritesTest {
 
     @Test
     void localHistoryWritesLeaveTheCurrentStateAlone() throws Exception {
-        StorageTypeService storage = LocalStorageTypeServiceImpl.builder().build();
+        StorageTypeService storage = LocalStorageTypeServiceImpl.builder().storageRetryMetrics(retryMetrics).build();
         assertThat(storage.readCurrentState("o", "w")).isEmpty();
         storage.uploadCurrentState("o", "w", "current".getBytes());
         storage.uploadStateHistory("o", "w", "h", "json".getBytes(), "raw".getBytes());

@@ -64,7 +64,7 @@ class HardenedSetupWorkspaceTest {
     @Test
     void hardenedRunnersUseTheApiPreparedSourceInsteadOfCloning() throws Exception {
         String apiUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
-        SetupWorkspaceImpl setup = new SetupWorkspaceImpl(mock(WorkspaceSecurity.class), true, mock(TerraformExecutor.class), apiUrl, terrakubeClient);
+        SetupWorkspaceImpl setup = new SetupWorkspaceImpl(mock(WorkspaceSecurity.class), true, mock(TerraformExecutor.class), apiUrl, terrakubeClient, new TarGzArchiver());
         TerraformJob job = new TerraformJob();
         job.setOrganizationId("o");
         job.setWorkspaceId("w");
