@@ -6,6 +6,7 @@ import io.terrakube.api.plugin.scheduler.job.tcl.executor.persistent.PersistentE
 import io.terrakube.api.plugin.scheduler.job.tcl.model.Flow;
 import io.terrakube.api.repository.AddressRepository;
 import io.terrakube.api.repository.GlobalVarRepository;
+import io.terrakube.api.repository.StepRepository;
 import io.terrakube.api.repository.VariableRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.agent.Agent;
@@ -35,6 +36,8 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class HardenedDispatchTest {
 
+    @Mock
+    private StepRepository stepRepository;
     @Mock
     private VariableRepository variableRepository;
     @Mock
