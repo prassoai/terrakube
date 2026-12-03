@@ -469,6 +469,13 @@ public class EphemeralExecutorService {
         labels.put("terrakube.io/workspace", executorContext.getWorkspaceId());
         labels.put(HARDENED_LABEL, "true");
 
+        String storage = hardenedModeProperties.getRunnerEphemeralStorage();
+        ResourceRequirements resources = storage == null || storage.isBlank() ? null
+                : new ResourceRequirementsBuilder()
+                        .addToRequests("ephemeral-storage", new Quantity(storage))
+                        .addToLimits("ephemeral-storage", new Quantity(storage))
+                        .build();
+
         return new JobBuilder()
                 .withApiVersion("batch/v1")
                 .withNewMetadata()
@@ -493,6 +500,7 @@ public class EphemeralExecutorService {
                 .addNewContainer()
                 .withName("executor")
                 .withImage(ephemeralConfiguration.getImage())
+                .withResources(resources)
                 .addNewEnvFrom()
                 .withNewConfigMapRef().withName(hardenedModeProperties.getRunnerConfigMap()).withOptional(false).endConfigMapRef()
                 .endEnvFrom()

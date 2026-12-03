@@ -22,4 +22,6 @@ public class HardenedModeProperties {
     private String runnerServiceAccount;
 
     private String runnerConfigMap;
+
+    private String runnerEphemeralStorage;
 }
