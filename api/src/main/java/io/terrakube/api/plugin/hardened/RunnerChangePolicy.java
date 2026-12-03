@@ -2,6 +2,9 @@ package io.terrakube.api.plugin.hardened;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import com.yahoo.elide.core.security.ChangeSpec;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.terrakube.api.rs.job.step.DeliveryState;
 import io.terrakube.api.plugin.security.token.RunnerToken;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
@@ -60,6 +63,48 @@ public class RunnerChangePolicy {
         };
     }
 
+    private static String phase(Map<String, Object> claims) {
+        return switch (RunnerToken.claim(claims, RunnerToken.CLAIM_FLOW)) {
+            case "terraformPlan", "terraformPlanDestroy" -> "plan";
+            case "terraformApply", "terraformDestroy" -> "apply";
+            case null, default -> "";
+        };
+    }
+
+    public boolean canPatchContext(Map<String, Object> claims, int jobId, ObjectNode set) {
+        String step = RunnerToken.claim(claims, RunnerToken.CLAIM_STEP_ID);
+        String phase = phase(claims);
+        return Integer.toString(jobId).equals(RunnerToken.claim(claims, RunnerToken.CLAIM_JOB_ID))
+                && step != null && !phase.isEmpty() && guard.stepRunning(claims)
+                && set.properties().stream().allMatch(entry ->
+                        reportEntry(step, phase, entry.getKey(), entry.getValue(), set));
+    }
+
+    private static boolean reportEntry(String step, String phase, String key, JsonNode value, ObjectNode set) {
+        boolean plan = phase.equals("plan");
+        String results = (plan ? "planStructuredOutput/" : "applyStructuredOutput/") + step;
+        if (key.equals(results) || key.equals("jobDiagnostics/" + step)) {
+            return value.isArray();
+        }
+        if (key.equals("structuredOutputStatus")) {
+            return set.path(results).isArray() && value.isObject() && value.size() == 5
+                    && "PERSISTED".equals(value.path("state").textValue())
+                    && step.equals(value.path("stepId").textValue()) && phase.equals(value.path("phase").textValue())
+                    && value.path("updatedAtEpochMs").isIntegralNumber() && value.path("finalSnapshot").isBoolean();
+        }
+        if (!plan) {
+            return key.equals("terraformOutputs/" + step) && value.isArray();
+        }
+        if (key.equals("noChangePlan")) {
+            return set.path(results).isArray() && (value.isNull() || (value.isObject() && value.size() == 1
+                    && step.equals(value.path("planStepId").textValue())));
+        }
+        if (key.equals("terrakubeUI/" + step)) {
+            return "<div data-terrakube-structured-plan=\"true\"></div>".equals(value.textValue());
+        }
+        return key.equals("planRenderedText/" + step) && value.isTextual();
+    }
+
     public boolean canChangeStep(Map<String, Object> claims, Step step, Optional<ChangeSpec> change) {
         if (!guard.stepStartingOrRunning(claims)) {
             return false;
@@ -70,6 +115,11 @@ public class RunnerChangePolicy {
         Object modified = change.get().getModified();
         return switch (change.get().getFieldName()) {
             case "status" -> modified instanceof JobStatus status && STEP_STATUS_WRITES.contains(status);
+            case "executionPhase" -> !phase(claims).isEmpty() && phase(claims).equals(modified);
+            case "executionDurationMs", "deliveryRevision", "deliveryTimestamp" ->
+                    !phase(claims).isEmpty() && modified instanceof Long value && value >= 0;
+            case "deliveryState" -> !phase(claims).isEmpty() && (modified == DeliveryState.ACKED
+                    || modified == DeliveryState.SPOOLED || modified == DeliveryState.NOT_DURABLE);
             case "output" -> modified == null || modified.toString().equals(String.format(
                     "https://%s/tfoutput/v1/organization/%s/job/%s/step/%s", hostname,
                     RunnerToken.claim(claims, RunnerToken.CLAIM_ORGANIZATION_ID),

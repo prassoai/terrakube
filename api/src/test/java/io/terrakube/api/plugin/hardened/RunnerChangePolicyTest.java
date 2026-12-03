@@ -1,6 +1,9 @@
 package io.terrakube.api.plugin.hardened;
 
 import com.yahoo.elide.core.security.ChangeSpec;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.terrakube.api.rs.job.step.DeliveryState;
 import io.terrakube.api.plugin.security.token.RunnerToken;
 import io.terrakube.api.rs.job.Job;
 import io.terrakube.api.rs.job.JobStatus;
@@ -40,6 +43,40 @@ class RunnerChangePolicyTest {
         when(spec.getOriginal()).thenReturn(original);
         when(spec.getModified()).thenReturn(modified);
         return Optional.of(spec);
+    }
+
+    @Test
+    void contextReportIsBoundToTheActiveStepAndSignedFlow() {
+        var plan = Map.<String, Object>of("jobId", "7", "stepId", "s", "flow", "terraformPlan");
+        var apply = Map.<String, Object>of("jobId", "7", "stepId", "s", "flow", "terraformApply");
+        ObjectNode set = new ObjectMapper().createObjectNode();
+        set.putArray("planStructuredOutput/s");
+        var marker = set.putObject("structuredOutputStatus");
+        marker.put("state", "PERSISTED").put("phase", "plan").put("stepId", "s")
+                .put("finalSnapshot", true).put("updatedAtEpochMs", 1);
+        when(guard.stepRunning(plan)).thenReturn(true);
+        when(guard.stepRunning(apply)).thenReturn(true);
+        assertThat(policy.canPatchContext(plan, 7, set)).isTrue();
+        assertThat(policy.canPatchContext(plan, 8, set)).isFalse();
+        assertThat(policy.canPatchContext(apply, 7, set)).isFalse();
+        marker.put("stepId", "other");
+        assertThat(policy.canPatchContext(plan, 7, set)).isFalse();
+        set.remove("structuredOutputStatus");
+        set.putArray("jobDiagnostics/other");
+        assertThat(policy.canPatchContext(plan, 7, set)).isFalse();
+        set.remove("jobDiagnostics/other");
+        set.put("policyEvaluation", true);
+        assertThat(policy.canPatchContext(plan, 7, set)).isFalse();
+        set.remove("policyEvaluation");
+        when(guard.stepRunning(plan)).thenReturn(false);
+        assertThat(policy.canPatchContext(plan, 7, set)).isFalse();
+
+        set.removeAll().putArray("applyStructuredOutput/s");
+        assertThat(policy.canPatchContext(apply, 7, set)).isTrue();
+        assertThat(policy.canChangeStep(apply, step, change("executionPhase", null, "apply"))).isTrue();
+        assertThat(policy.canChangeStep(apply, step, change("executionPhase", null, "plan"))).isFalse();
+        assertThat(policy.canChangeStep(plan, step, change("deliveryState", null, DeliveryState.ACKED))).isTrue();
+        assertThat(policy.canChangeStep(plan, step, change("deliveryState", null, DeliveryState.RECOVERED))).isFalse();
     }
 
     @Test

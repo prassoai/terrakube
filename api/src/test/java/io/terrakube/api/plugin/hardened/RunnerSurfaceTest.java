@@ -56,7 +56,7 @@ class RunnerSurfaceTest {
                 {"POST", "/tfstate/v1/runner/state"}, {"GET", "/tfstate/v1/runner/configuration"},
                 {"GET", "/tfstate/v1/organization/o/workspace/w/state/terraform.tfstate"},
                 {"GET", "/tfstate/v1/organization/o/workspace/w/jobId/7/step/s/terraform.tfstate"},
-                {"GET", "/context/v1/7"}, {"POST", "/context/v1/7"}, {"POST", "/logs"}, {"POST", "/logs/7/setup-consumer-groups"},
+                {"GET", "/context/v1/7"}, {"POST", "/context/v1/7/patch"}, {"POST", "/logs"}, {"POST", "/logs/7/setup-consumer-groups"},
                 {"GET", "/api/v1/organization/o/workspace/w"}, {"GET", "/api/v1/organization/o/job/7"},
                 {"PATCH", "/api/v1/organization/o/job/7"}, {"PATCH", "/api/v1/organization/o/job/7/step/s"},
                 {"GET", "/remote/tfe/v2/ping"}, {"GET", "/remote/tfe/v2/organizations/o/entitlement-set"},
@@ -65,7 +65,7 @@ class RunnerSurfaceTest {
             assertThat(status(allowed[0], allowed[1])).as(allowed[1]).isEqualTo(200);
         }
         for (String[] denied : new String[][]{
-                {"POST", "/pat/v1"}, {"POST", "/access-token/v1/teams"}, {"POST", "/graphql/api/v1"},
+                {"POST", "/context/v1/7"}, {"POST", "/pat/v1"}, {"POST", "/access-token/v1/teams"}, {"POST", "/graphql/api/v1"},
                 {"GET", "/api/v1/organization/o/workspace"}, {"PATCH", "/api/v1/organization/o/workspace/w"},
                 {"POST", "/api/v1/organization/o/workspace/w/history"}, {"POST", "/api/v1/organization/o/workspace/w/variable"},
                 {"POST", "/remote/tfe/v2/organizations/o/projects"}, {"GET", "/remote/tfe/v2/runs/1"},

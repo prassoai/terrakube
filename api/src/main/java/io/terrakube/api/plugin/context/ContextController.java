@@ -17,6 +17,9 @@ import io.terrakube.api.plugin.security.user.AuthenticatedUser;
 import io.terrakube.api.plugin.streaming.StreamingService;
 
 import io.terrakube.api.plugin.security.job.JobLogAccessService;
+import io.terrakube.api.plugin.hardened.RunnerChangePolicy;
+import io.terrakube.api.plugin.security.token.RunnerToken;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.server.ResponseStatusException;
@@ -29,6 +32,9 @@ import java.security.Principal;
 @RequestMapping("/context/v1")
 public class ContextController {
     private static final String PENDING_BODY = "{\"structuredOutputStatus\":{\"state\":\"PENDING\"}}";
+
+    @Autowired(required = false)
+    private RunnerChangePolicy runnerChangePolicy;
 
     private final ContextSanitizer contextSanitizer;
 
@@ -135,6 +141,10 @@ public class ContextController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
+        if (authentication instanceof JwtAuthenticationToken jwt && RunnerToken.isRunner(jwt.getTokenAttributes())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+
         ObjectNode incoming;
         try {
             if (!(objectMapper.readTree(context) instanceof ObjectNode document)) {
@@ -188,6 +198,11 @@ public class ContextController {
         } catch (JacksonException | InvalidContextPatchException e) {
             log.warn("Invalid context patch for job {}", jobId);
             return new ResponseEntity<>("{}", HttpStatus.BAD_REQUEST);
+        }
+
+        if (authentication instanceof JwtAuthenticationToken jwt && RunnerToken.isRunner(jwt.getTokenAttributes())
+                && (runnerChangePolicy == null || !runnerChangePolicy.canPatchContext(jwt.getTokenAttributes(), jobId, parsed.set()))) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
         ContextWriteService.PatchResult result;
