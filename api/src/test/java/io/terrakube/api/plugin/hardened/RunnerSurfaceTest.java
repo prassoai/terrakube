@@ -21,6 +21,9 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import io.terrakube.api.plugin.logs.LogsProperties;
+import io.terrakube.api.plugin.security.job.JobLogAccessService;
+import org.springframework.web.server.ResponseStatusException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -85,7 +88,7 @@ class RunnerSurfaceTest {
     @Test
     void runnerLogsAreLimitedToTheirJob() {
         LogsService service = mock(LogsService.class);
-        LogsController controller = new LogsController(service);
+        LogsController controller = new LogsController(service, new LogsProperties(), mock(JobLogAccessService.class));
         LogsRequest request = new LogsRequest();
         Log own = new Log();
         own.setJobId(7);
@@ -101,7 +104,7 @@ class RunnerSurfaceTest {
 
         assertThat(controller.setupConsumerGroups("7", token(RunnerToken.ISSUER)).getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(controller.setupConsumerGroups("8", token(RunnerToken.ISSUER)).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
-        verify(service, times(3)).appendLogs(anyList());
+        verify(service).appendLogs(anyList());
     }
 
     @Test

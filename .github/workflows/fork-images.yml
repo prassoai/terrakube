@@ -32,7 +32,7 @@ jobs:
           java-version: '25'
           cache: maven
       - name: Verify backend
-        run: mvn --batch-mode --no-transfer-progress -Dspring-boot.build-image.skip=true verify
+        run: mvn --batch-mode --no-transfer-progress --fail-at-end -Dspring-boot.build-image.skip=true verify
       - name: Package images
         run: |
           mvn --batch-mode --no-transfer-progress -pl common -am -Drevision="$GITHUB_SHA" -Dmaven.test.skip=true install
