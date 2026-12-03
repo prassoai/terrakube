@@ -95,7 +95,7 @@ public class EphemeralExecutorServiceTest {
     }
 
     private EphemeralExecutorService subject() {
-        return new EphemeralExecutorService(client, config, encryptionService);
+        return new EphemeralExecutorService(client, config, encryptionService, null);
     }
 
     private Job job() {
@@ -278,7 +278,7 @@ public class EphemeralExecutorServiceTest {
     public void failsClosedWhenEncryptionFails() {
         EncryptionService failingEncryptionService = mock(EncryptionService.class);
         doThrow(new RuntimeException("Encryption error")).when(failingEncryptionService).encrypt(anyString());
-        EphemeralExecutorService service = new EphemeralExecutorService(client, config, failingEncryptionService);
+        EphemeralExecutorService service = new EphemeralExecutorService(client, config, failingEncryptionService, null);
 
         assertThrows(ExecutionException.class, () -> service.send(job(), context()));
     }

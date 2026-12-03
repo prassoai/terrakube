@@ -53,7 +53,7 @@ class TerraformStateAutoConfigurationTest {
                 new TerraformOutputPathService(),
                 mock(TerraformStateMetadataService.class),
                 mock(StorageRetryMetrics.class),
-                mock(WorkspaceSecurity.class)
+                mock(WorkspaceSecurity.class), null
         );
 
         HttpTerraformStateImpl httpState = assertInstanceOf(HttpTerraformStateImpl.class, state);
@@ -85,7 +85,7 @@ class TerraformStateAutoConfigurationTest {
                 new TerraformOutputPathService(),
                 mock(TerraformStateMetadataService.class),
                 mock(StorageRetryMetrics.class),
-                mock(WorkspaceSecurity.class)
+                mock(WorkspaceSecurity.class), null
         );
 
         HttpTerraformStateImpl httpState = assertInstanceOf(HttpTerraformStateImpl.class, state);
@@ -110,7 +110,7 @@ class TerraformStateAutoConfigurationTest {
                 new TerraformOutputPathService(),
                 mock(TerraformStateMetadataService.class),
                 mock(StorageRetryMetrics.class),
-                mock(WorkspaceSecurity.class)
+                mock(WorkspaceSecurity.class), null
         );
 
         HttpTerraformStateImpl httpState = assertInstanceOf(HttpTerraformStateImpl.class, state);
@@ -137,7 +137,7 @@ class TerraformStateAutoConfigurationTest {
                 new TerraformOutputPathService(),
                 mock(TerraformStateMetadataService.class),
                 mock(StorageRetryMetrics.class),
-                mock(WorkspaceSecurity.class)
+                mock(WorkspaceSecurity.class), null
         );
 
         assertInstanceOf(GcpTerraformStateImpl.class, state);
@@ -164,7 +164,7 @@ class TerraformStateAutoConfigurationTest {
                 new TerraformOutputPathService(),
                 mock(TerraformStateMetadataService.class),
                 mock(StorageRetryMetrics.class),
-                mock(WorkspaceSecurity.class)
+                mock(WorkspaceSecurity.class), null
         ));
     }
 

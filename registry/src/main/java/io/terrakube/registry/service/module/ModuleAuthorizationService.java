@@ -1,5 +1,6 @@
 package io.terrakube.registry.service.module;
 
+import io.terrakube.registry.configuration.authentication.dex.RunnerTokenDecoder;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import io.terrakube.client.TerrakubeClient;
@@ -102,6 +103,10 @@ public class ModuleAuthorizationService {
         }
 
         Map<String, Object> tokenClaims = jwt.getTokenAttributes();
+        if (RunnerTokenDecoder.ISSUER.equals(tokenClaims.get("iss"))) {
+            Object organizationId = tokenClaims.get("organizationId");
+            return organizationId != null && organizationId.toString().equals(resolveOrganizationId(organizationName));
+        }
         CallerClassification caller = TerrakubeCallerClassifier.classify(
                 tokenClaims, issuerUri, cachedLookupClient);
 

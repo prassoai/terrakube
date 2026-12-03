@@ -1,5 +1,7 @@
 package io.terrakube.executor.plugin.tfstate.configuration;
 
+import io.terrakube.executor.plugin.tfstate.api.ApiTerraformStateImpl;
+import io.terrakube.executor.plugin.tfstate.api.RunnerApiClient;
 import com.azure.storage.blob.BlobServiceClient;
 import com.azure.storage.blob.BlobServiceClientBuilder;
 import com.google.cloud.storage.Storage;
@@ -58,7 +60,8 @@ public class TerraformStateAutoConfiguration {
             TerraformOutputPathService terraformOutputPathService,
             TerraformStateMetadataService terraformStateMetadataService,
             StorageRetryMetrics storageRetryMetrics,
-            @org.springframework.beans.factory.annotation.Autowired(required = false) io.terrakube.executor.service.workspace.security.WorkspaceSecurity workspaceSecurity) {
+            @org.springframework.beans.factory.annotation.Autowired(required = false) io.terrakube.executor.service.workspace.security.WorkspaceSecurity workspaceSecurity,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) RunnerApiClient runnerApiClient) {
         TerraformState terraformState = null;
 
         if (terraformStateProperties != null)
@@ -166,6 +169,17 @@ public class TerraformStateAutoConfiguration {
                             .workspaceSecurity(workspaceSecurity)
                             .delegate(localDelegate)
                             .tokenTtlMinutes(terraformStateProperties != null ? terraformStateProperties.getHttpTokenTtlMinutes() : 360)
+                            .build();
+                    break;
+                case ApiTerraformStateImpl:
+                    if (runnerApiClient == null) {
+                        throw new IllegalStateException("ApiTerraformStateImpl is only available in hardened mode");
+                    }
+                    terraformState = ApiTerraformStateImpl.builder()
+                            .runnerApiClient(runnerApiClient)
+                            .terrakubeClient(terrakubeClient)
+                            .terraformStatePathService(terraformStatePathService)
+                            .terraformOutputPathService(terraformOutputPathService)
                             .build();
                     break;
                 default:

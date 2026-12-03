@@ -5,6 +5,7 @@ import io.terrakube.api.plugin.security.groups.GroupService;
 import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
 import io.terrakube.api.plugin.security.token.InternalTokenType;
 import io.terrakube.api.plugin.security.user.AuthenticatedUser;
+import io.terrakube.api.plugin.security.token.RunnerToken;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.repository.StepRepository;
 import io.terrakube.api.repository.TeamRepository;
@@ -125,6 +126,11 @@ public class JobLogAccessService {
     // Who may read a job's context and logs, once the job (and the step) were found and belong together.
     private LogAccessResult authorize(JwtAuthenticationToken jwt, Job job) {
         Map<String, Object> claims = jwt.getTokenAttributes();
+        if (RunnerToken.isRunner(claims)) {
+            return job.getWorkspace() != null && String.valueOf(job.getId()).equals(RunnerToken.claim(claims, RunnerToken.CLAIM_JOB_ID))
+                    && job.getWorkspace().getId().toString().equals(RunnerToken.claim(claims, RunnerToken.CLAIM_WORKSPACE_ID))
+                    ? LogAccessResult.ALLOWED : LogAccessResult.FORBIDDEN;
+        }
         InternalTokenType tokenType = InternalTokenClassifier.classify(claims);
         if (tokenType != InternalTokenType.NOT_INTERNAL) {
             return authorizeInternal(tokenType, claims, job);
@@ -218,6 +224,13 @@ public class JobLogAccessService {
             return false;
         }
 
+        String iss = (String) jwt.getTokenAttributes().get("iss");
+        if (RunnerToken.ISSUER.equals(iss)) {
+            return String.valueOf(jobId).equals(String.valueOf(jwt.getTokenAttributes().get("jobId")))
+                    && jobRepository.findById(jobId)
+                    .map(job -> !io.terrakube.api.plugin.hardened.RunnerJobGuard.FINISHED.contains(job.getStatus()))
+                    .orElse(false);
+        }
         Map<String, Object> claims = jwt.getTokenAttributes();
         InternalTokenType tokenType = InternalTokenClassifier.classify(claims);
         if (tokenType == InternalTokenType.EXECUTOR_SERVICE) {

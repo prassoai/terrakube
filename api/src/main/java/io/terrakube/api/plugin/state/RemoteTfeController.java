@@ -1,5 +1,6 @@
 package io.terrakube.api.plugin.state;
 
+import io.terrakube.api.plugin.security.token.RunnerToken;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import io.terrakube.api.plugin.state.model.apply.ApplyRunData;
 import io.terrakube.api.plugin.state.model.configuration.ConfigurationData;

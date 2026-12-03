@@ -4,7 +4,10 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
+import io.terrakube.api.plugin.hardened.RunnerTokenDecoder;
+import io.terrakube.api.plugin.hardened.RunnerTokenService;
 import io.terrakube.api.plugin.security.federated.FederatedTokenClaims;
+import io.terrakube.api.plugin.security.token.RunnerToken;
 import io.terrakube.api.repository.FederatedRepository;
 import io.terrakube.api.repository.PatRepository;
 import io.terrakube.api.repository.TeamTokenRepository;
@@ -63,6 +66,7 @@ public class DexAuthenticationManagerResolver implements AuthenticationManagerRe
     private TeamTokenRepository teamTokenRepository;
     private FederatedRepository federatedRepository;
     private StepRepository stepRepository;
+    private RunnerTokenService runnerTokenService;
 
     // Avoids re-fetching issuer metadata from Dex on every request.
     @Builder.Default
@@ -80,6 +84,15 @@ public class DexAuthenticationManagerResolver implements AuthenticationManagerRe
         if (jwtTypePat.equals(issuer) && !isTokenActive(claimAsString(tokenAttributes, "jti"))) {
             // A Terrakube token without an active row (revoked, unknown or missing jti) is rejected.
             throw new BadCredentialsException("Token is revoked or unknown");
+        }
+
+        if (RunnerToken.ISSUER.equals(issuer)) {
+            if (runnerTokenService == null || !runnerTokenService.isEnabled() || runnerTokenService.getPublicKey() == null) {
+                throw new BadCredentialsException("Runner tokens are only accepted in hardened mode");
+            }
+            JwtDecoder runnerDecoder = decoderCache.computeIfAbsent("runner-decoder:" + RunnerToken.ISSUER,
+                    k -> RunnerTokenDecoder.create(runnerTokenService.getPublicKey()));
+            return new ProviderManager(new JwtAuthenticationProvider(runnerDecoder));
         }
 
         boolean federatedCredentialFound = false;

@@ -45,6 +45,8 @@ public class ExecutorContext {
     private boolean requireSavedPlan;
     private String accessToken;
     private String moduleSshKey;
+    @ToString.Exclude
+    private String runnerToken;
     private String commitId;
     // The branch the checked-out commit must be on before this apply or destroy step runs, set when the workspace
     // restricts apply to its configured branch. Null otherwise, and for executors that do not read it.

@@ -16,6 +16,14 @@ import io.terrakube.common.redis.RedisEnvironmentPostProcessorSupport;
  */
 public class RedisEnvironmentPostProcessor extends RedisEnvironmentPostProcessorSupport {
 
+    @Override
+    public void postProcessEnvironment(org.springframework.core.env.ConfigurableEnvironment environment,
+                                       org.springframework.boot.SpringApplication application) {
+        if (!environment.getProperty("io.terrakube.executor.flags.hardened", Boolean.class, false)) {
+            super.postProcessEnvironment(environment, application);
+        }
+    }
+
     /**
      * Ordered just ahead of {@code ExecutorSecretEnvironmentPostProcessor} ({@link Ordered#LOWEST_PRECEDENCE}),
      * after config data. The order does not change the result: this reads no secret, and the passwords it emits

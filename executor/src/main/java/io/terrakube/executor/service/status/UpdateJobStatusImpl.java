@@ -55,6 +55,7 @@ public class UpdateJobStatusImpl implements UpdateJobStatus {
             if (job.getAttributes().getStatus().equals("rejected")) {
                 log.warn("Job {} is rejected, keeping job status unchanged", terraformJob.getJobId());
             } else {
+                commitId = commitIdFor(job, commitId);
                 job.getAttributes().setStatus("running");
                 job.getAttributes().setCommitId(commitId);
 
@@ -113,6 +114,9 @@ public class UpdateJobStatusImpl implements UpdateJobStatus {
         String organizationId = terraformJob.getOrganizationId();
         String jobId = terraformJob.getJobId();
         String stepId = terraformJob.getStepId();
+        if (executorFlagsProperties.isHardened()) {
+            approvalTeam = null;
+        }
         Job job = terrakubeClient.getJobById(organizationId, jobId).getData();
         String status = "";
         boolean planChanges = true;
@@ -164,6 +168,7 @@ public class UpdateJobStatusImpl implements UpdateJobStatus {
                 : jobPlan;
         job.getAttributes().setOutput(stepOutput);
         job.getAttributes().setTerraformPlan(effectiveJobPlan);
+        commitId = commitIdFor(job, commitId);
         job.getAttributes().setCommitId(commitId);
 
         Job updateJob = new Job();
@@ -193,6 +198,11 @@ public class UpdateJobStatusImpl implements UpdateJobStatus {
         jobRequest.setData(updateJob);
 
         terrakubeClient.updateJob(jobRequest, job.getRelationships().getOrganization().getData().getId(), job.getId());
+    }
+
+    private String commitIdFor(Job job, String commitId) {
+        String current = job.getAttributes().getCommitId();
+        return executorFlagsProperties.isHardened() && current != null ? current : commitId;
     }
 
     /**

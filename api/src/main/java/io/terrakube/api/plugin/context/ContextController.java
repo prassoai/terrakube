@@ -91,9 +91,11 @@ public class ContextController {
             }
         }
 
-        // The executor's only read is the apply step seeding from the plan output, which must see the
-        // latest document rather than a stale per-pod cache entry; only UI polling is served from the cache.
-        boolean executor = principal != null && authenticatedUser != null && authenticatedUser.isServiceAccountInternal(new User(principal));
+        // The executor merges its output into what it reads here and writes it back, so a stale
+        // per-pod cache entry would overwrite newer data; only UI polling is served from the cache.
+        boolean executor = principal != null && ((principal instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwt
+                && io.terrakube.api.plugin.security.token.RunnerToken.isRunner(jwt.getTokenAttributes()))
+                || (authenticatedUser != null && authenticatedUser.isServiceAccountInternal(new User(principal))));
         String context;
         try {
             context = executor ? contextReadService.readFresh(jobId) : contextReadService.read(jobId);

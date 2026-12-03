@@ -25,6 +25,7 @@ import io.terrakube.executor.service.terraform.cache.BinaryArchiveLocator;
 import io.terrakube.executor.service.terraform.cache.BinaryCacheRecoveryException;
 import io.terrakube.executor.service.terraform.cache.BinaryCacheRecoveryService;
 import io.terrakube.executor.service.terraform.structured.StructuredOutputPersistenceQueue;
+import io.terrakube.executor.service.workspace.security.RunnerTokenHolder;
 import io.terrakube.terraform.TerraformClient;
 import io.terrakube.terraform.TerraformDownloader;
 import io.terrakube.terraform.TerraformProcessData;
@@ -1807,6 +1808,11 @@ public class TerraformExecutorServiceImpl implements TerraformExecutor {
         if (terraformJob.getEnvironmentVariables().containsKey("ENABLE_DYNAMIC_CREDENTIALS_GCP")) {
             log.info("GOOGLE_APPLICATION_CREDENTIALS updating location to: {}", workspaceRootDirectory.getAbsolutePath() + "/terrakube_config_dynamic_credentials.json");
             terraformJob.getEnvironmentVariables().put("GOOGLE_APPLICATION_CREDENTIALS", workspaceRootDirectory.getAbsolutePath() + "/terrakube_config_dynamic_credentials.json");
+        }
+
+        if (RunnerTokenHolder.isSet()) {
+            terraformJob.getEnvironmentVariables().put("TF_HTTP_USERNAME", "runner");
+            terraformJob.getEnvironmentVariables().put("TF_HTTP_PASSWORD", RunnerTokenHolder.require());
         }
 
         return terraformJob.getEnvironmentVariables();

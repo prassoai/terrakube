@@ -10,5 +10,6 @@ import io.terrakube.common.redis.RedisConfigurationSupport;
  * hostname-verification customizer are inherited from {@link RedisConfigurationSupport}.
  */
 @Configuration
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "io.terrakube.executor.flags.hardened", havingValue = "false", matchIfMissing = true)
 public class RedisConfiguration extends RedisConfigurationSupport {
 }

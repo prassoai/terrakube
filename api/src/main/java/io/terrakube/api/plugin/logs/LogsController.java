@@ -8,6 +8,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import io.terrakube.api.plugin.security.token.RunnerToken;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -26,7 +28,7 @@ public class LogsController {
     @Transactional
     @PostMapping(produces = "application/vnd.api+json", value = "/{jobId}/setup-consumer-groups")
     public ResponseEntity<Void> setupConsumerGroups(@PathVariable("jobId") String jobId, Principal principal) {
-        if (!jobLogAccessService.canWriteLogs(principal instanceof Authentication auth ? auth : null)) {
+        if (!mayWrite(principal, jobId)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Only internal executor service tokens are authorized to write logs");
         }
@@ -38,7 +40,11 @@ public class LogsController {
     @Transactional
     @PostMapping(produces = "application/vnd.api+json", value = "")
     public ResponseEntity<Void> appendLogs(@RequestBody LogsRequest logsRequest, Principal principal) {
-        if (!jobLogAccessService.canWriteLogs(principal instanceof Authentication auth ? auth : null)) {
+        boolean executor = principal instanceof Authentication auth && jobLogAccessService.canWriteLogs(auth);
+        boolean ownJob = principal instanceof JwtAuthenticationToken jwt && RunnerToken.isRunner(jwt.getTokenAttributes())
+                && logsRequest != null && logsRequest.getData() != null && !logsRequest.getData().isEmpty()
+                && logsRequest.getData().stream().allMatch(entry -> mayWrite(jwt, String.valueOf(entry.getJobId())));
+        if (!executor && !ownJob) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Only internal executor service tokens are authorized to write logs");
         }
@@ -59,5 +65,12 @@ public class LogsController {
         log.info("Appending logs in Redis for job {}", logsRequest.getData().get(0).getJobId());
         logsService.appendLogs(logsRequest.getData());
         return ResponseEntity.ok().build();
+    }
+
+    private boolean mayWrite(Principal authentication, String jobId) {
+        if (!(authentication instanceof JwtAuthenticationToken jwt) || !RunnerToken.isRunner(jwt.getTokenAttributes())) {
+            return authentication instanceof Authentication auth && jobLogAccessService.canWriteLogs(auth);
+        }
+        return jobId.equals(RunnerToken.claim(jwt.getTokenAttributes(), RunnerToken.CLAIM_JOB_ID));
     }
 }
