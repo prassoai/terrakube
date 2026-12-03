@@ -543,25 +543,30 @@ public class EphemeralExecutorService {
     }
 
     private void applyHardened(Secret secret, io.fabric8.kubernetes.api.model.batch.v1.Job k8sJob) throws ExecutionException {
-        var created = apply(k8sJob);
-        if (created == null || created.getMetadata() == null || created.getMetadata().getUid() == null) {
-            throw new ExecutionException(new IllegalStateException("Runner Job is missing its Kubernetes UID"));
-        }
-        var owner = new OwnerReferenceBuilder().withApiVersion("batch/v1").withKind("Job")
-                .withName(created.getMetadata().getName()).withUid(created.getMetadata().getUid()).build();
-        var payload = new SecretBuilder(secret).editMetadata().withOwnerReferences(owner).endMetadata().build();
         try {
-            kubernetesClient.secrets().inNamespace(ephemeralConfiguration.getNamespace()).resource(payload).create();
+            kubernetesClient.secrets().inNamespace(ephemeralConfiguration.getNamespace()).resource(secret).serverSideApply();
         } catch (KubernetesClientException e) {
-            try {
-                kubernetesClient.batch().v1().jobs().inNamespace(ephemeralConfiguration.getNamespace()).resource(created).delete();
-            } catch (KubernetesClientException cleanupError) {
-                e.addSuppressed(cleanupError);
-            }
             if (isRetryable(e)) {
                 throw new ExecutorUnavailableException(e);
             }
             throw new ExecutionException(e);
+        }
+        io.fabric8.kubernetes.api.model.batch.v1.Job created;
+        try {
+            created = apply(k8sJob);
+        } catch (ExecutionException e) {
+            kubernetesClient.secrets().inNamespace(ephemeralConfiguration.getNamespace()).withName(secret.getMetadata().getName()).delete();
+            throw e;
+        }
+        if (created != null && created.getMetadata() != null && created.getMetadata().getUid() != null) {
+            try {
+                kubernetesClient.secrets().inNamespace(ephemeralConfiguration.getNamespace()).withName(secret.getMetadata().getName())
+                        .edit(s -> new SecretBuilder(s).editMetadata().withOwnerReferences(new OwnerReferenceBuilder()
+                                .withApiVersion("batch/v1").withKind("Job").withName(created.getMetadata().getName())
+                                .withUid(created.getMetadata().getUid()).build()).endMetadata().build());
+            } catch (KubernetesClientException e) {
+                log.warn("Unable to attach secret {} to job {}: {}", secret.getMetadata().getName(), k8sJob.getMetadata().getName(), e.getMessage());
+            }
         }
     }
 

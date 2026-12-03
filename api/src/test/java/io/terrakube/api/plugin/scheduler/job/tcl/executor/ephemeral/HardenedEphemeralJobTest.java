@@ -126,7 +126,7 @@ class HardenedEphemeralJobTest {
         org.mockito.Mockito.when(secretsInNamespace.resource(org.mockito.ArgumentMatchers.any())).thenReturn(secret);
         org.mockito.Mockito.when(secretsInNamespace.withName(org.mockito.ArgumentMatchers.anyString())).thenReturn(secret);
         if (secretFailure != null) {
-            org.mockito.Mockito.when(secret.create()).thenThrow(secretFailure);
+            org.mockito.Mockito.when(secret.serverSideApply()).thenThrow(secretFailure);
         }
         io.fabric8.kubernetes.client.dsl.BatchAPIGroupDSL batch = mock(io.fabric8.kubernetes.client.dsl.BatchAPIGroupDSL.class);
         io.fabric8.kubernetes.client.dsl.V1BatchAPIGroupDSL v1 = mock(io.fabric8.kubernetes.client.dsl.V1BatchAPIGroupDSL.class);
@@ -157,35 +157,47 @@ class HardenedEphemeralJobTest {
     void sendStoresThePayloadInASecretOwnedByTheJob() throws Exception {
         io.fabric8.kubernetes.client.dsl.Resource secret = mock(io.fabric8.kubernetes.client.dsl.Resource.class);
         Job created = new io.fabric8.kubernetes.api.model.batch.v1.JobBuilder().withNewMetadata().withName("job-x").withUid("uid-1").endMetadata().build();
-        KubernetesClient cluster = cluster(created, null, null, secret);
-        new EphemeralExecutorService(cluster, config, null, hardened).send(job(), context(Map.of()));
-        var payload = org.mockito.ArgumentCaptor.forClass(io.fabric8.kubernetes.api.model.Secret.class);
-        org.mockito.Mockito.verify(cluster.secrets().inNamespace("terrakube")).resource(payload.capture());
-        var owner = payload.getValue().getMetadata().getOwnerReferences().getFirst();
-        assertEquals("uid-1", owner.getUid());
-        assertEquals("Job", owner.getKind());
-        org.mockito.Mockito.verify(secret).create();
+        new EphemeralExecutorService(cluster(created, null, null, secret), config, null, hardened).send(job(), context(Map.of()));
+
+        org.mockito.Mockito.verify(secret).serverSideApply();
+        org.mockito.ArgumentCaptor<java.util.function.UnaryOperator> edit = org.mockito.ArgumentCaptor.forClass(java.util.function.UnaryOperator.class);
+        org.mockito.Mockito.verify(secret).edit(edit.capture());
+        io.fabric8.kubernetes.api.model.Secret owned = (io.fabric8.kubernetes.api.model.Secret) edit.getValue()
+                .apply(new io.fabric8.kubernetes.api.model.SecretBuilder().withNewMetadata().withName("job-x").endMetadata().build());
+        assertEquals("uid-1", owned.getMetadata().getOwnerReferences().get(0).getUid());
+        assertEquals("Job", owned.getMetadata().getOwnerReferences().get(0).getKind());
+    }
+
+    @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    void ownershipFailuresAndMissingUidsAreTolerated() throws Exception {
+        io.fabric8.kubernetes.client.dsl.Resource secret = mock(io.fabric8.kubernetes.client.dsl.Resource.class);
+        org.mockito.Mockito.when(secret.edit(org.mockito.ArgumentMatchers.any(java.util.function.UnaryOperator.class)))
+                .thenThrow(new io.fabric8.kubernetes.client.KubernetesClientException("conflict", 409, null));
+        Job created = new io.fabric8.kubernetes.api.model.batch.v1.JobBuilder().withNewMetadata().withName("job-x").withUid("uid-1").endMetadata().build();
+        new EphemeralExecutorService(cluster(created, null, null, secret), config, null, hardened).send(job(), context(Map.of()));
+        new EphemeralExecutorService(cluster(null, null, null, secret), config, null, hardened).send(job(), context(Map.of()));
+        new EphemeralExecutorService(cluster(new Job(), null, null, secret), config, null, hardened).send(job(), context(Map.of()));
     }
 
     @Test
     @SuppressWarnings("rawtypes")
-    void aRejectedJobCreatesNoSecret() {
+    void aRejectedJobRemovesItsSecret() {
         io.fabric8.kubernetes.client.dsl.Resource secret = mock(io.fabric8.kubernetes.client.dsl.Resource.class);
         KubernetesClient cluster = cluster(null, new io.fabric8.kubernetes.client.KubernetesClientException("bad", 400, null), null, secret);
         assertThrows(ExecutionException.class, () -> new EphemeralExecutorService(cluster, config, null, hardened).send(job(), context(Map.of())));
-        org.mockito.Mockito.verifyNoInteractions(secret);
+        org.mockito.Mockito.verify(secret).delete();
     }
 
     @Test
     @SuppressWarnings("rawtypes")
     void rejectedSecretsStopTheDispatch() {
-        Job created = new io.fabric8.kubernetes.api.model.batch.v1.JobBuilder().withNewMetadata().withName("job-x").withUid("uid-1").endMetadata().build();
         io.fabric8.kubernetes.client.dsl.Resource secret = mock(io.fabric8.kubernetes.client.dsl.Resource.class);
         assertThrows(ExecutionException.class, () -> new EphemeralExecutorService(
-                cluster(created, null, new io.fabric8.kubernetes.client.KubernetesClientException("forbidden", 403, null), secret),
+                cluster(null, null, new io.fabric8.kubernetes.client.KubernetesClientException("forbidden", 403, null), secret),
                 config, null, hardened).send(job(), context(Map.of())));
         assertThrows(io.terrakube.api.plugin.scheduler.job.tcl.executor.ExecutorUnavailableException.class, () -> new EphemeralExecutorService(
-                cluster(created, null, new io.fabric8.kubernetes.client.KubernetesClientException("down", 503, null),
+                cluster(null, null, new io.fabric8.kubernetes.client.KubernetesClientException("down", 503, null),
                         mock(io.fabric8.kubernetes.client.dsl.Resource.class)),
                 config, null, hardened).send(job(), context(Map.of())));
     }
