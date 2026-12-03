@@ -98,12 +98,16 @@ class RunnerSurfaceTest {
         request.setData(List.of(own));
         assertThat(controller.appendLogs(request, token(RunnerToken.ISSUER)).getStatusCode()).isEqualTo(HttpStatus.OK);
         request.setData(List.of(own, other));
-        assertThat(controller.appendLogs(request, token(RunnerToken.ISSUER)).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
-        assertThat(controller.appendLogs(request, token("TerrakubeInternal")).getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(controller.appendLogs(request, null).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThatThrownBy(() -> controller.appendLogs(request, token(RunnerToken.ISSUER)))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
+        assertThatThrownBy(() -> controller.appendLogs(request, token("TerrakubeInternal")))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
+        assertThatThrownBy(() -> controller.appendLogs(request, null))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
 
         assertThat(controller.setupConsumerGroups("7", token(RunnerToken.ISSUER)).getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(controller.setupConsumerGroups("8", token(RunnerToken.ISSUER)).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThatThrownBy(() -> controller.setupConsumerGroups("8", token(RunnerToken.ISSUER)))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
         verify(service).appendLogs(anyList());
     }
 
