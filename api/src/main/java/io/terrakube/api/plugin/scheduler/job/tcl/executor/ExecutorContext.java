@@ -51,6 +51,8 @@ public class ExecutorContext {
     // The branch the checked-out commit must be on before this apply or destroy step runs, set when the workspace
     // restricts apply to its configured branch. Null otherwise, and for executors that do not read it.
     private String requireCommitOnBranch;
+    // Pinned commit the API verified against that branch before dispatching a hardened runner.
+    private String verifiedBranchCommit;
     private boolean tofu;
     @ToString.Exclude
     private HashMap<String, String> environmentVariables;

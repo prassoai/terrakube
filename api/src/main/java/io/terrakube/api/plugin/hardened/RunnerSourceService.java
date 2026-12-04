@@ -18,8 +18,11 @@ import org.eclipse.jgit.api.TransportCommand;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.lib.Ref;
+import org.eclipse.jgit.revwalk.RevWalk;
 import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.transport.RefSpec;
+import org.eclipse.jgit.transport.TagOpt;
 import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
 import org.eclipse.jgit.transport.SshTransport;
 import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
@@ -101,6 +104,11 @@ public class RunnerSourceService {
                     timings.start("upload");
                     storageTypeService.createContentFile(contentId(context.getJobId()), new ByteArrayInputStream(archive));
                 }
+            }
+            if (context.getRequireCommitOnBranch() != null && !context.getRequireCommitOnBranch().isBlank()) {
+                timings.start("verifyBranch");
+                verifyBranch(job.getWorkspace().getSource(), context);
+                context.setVerifiedBranchCommit(context.getCommitId());
             }
             context.setAccessToken(null);
             context.setModuleSshKey(null);
@@ -203,6 +211,69 @@ public class RunnerSourceService {
         } finally {
             if (work != null) {
                 timings.start("cleanup");
+                FileUtils.deleteQuietly(work.toFile());
+            }
+        }
+    }
+
+    // Apply and destroy must use a commit from the configured workspace repository.
+    // Check with the API's VCS credentials, including when dispatch reuses the plan's archive.
+    private void verifyBranch(String source, ExecutorContext context) throws ExecutionException {
+        String branch = context.getRequireCommitOnBranch();
+        String sha = context.getCommitId();
+        if (source == null || source.isBlank() || sha == null || !COMMIT_ID.matcher(sha).matches()) {
+            throw new ExecutionException(new Throwable("Branch verification requires a workspace repository and a pinned commit"));
+        }
+        Path work = null;
+        try {
+            work = Files.createTempDirectory("terrakube-verify-branch");
+            boolean ssh = context.getVcsType() != null && context.getVcsType().startsWith("SSH");
+            CredentialsProvider credentials = ssh ? null : credentials(context.getVcsType(), context.getConnectionType(), context.getAccessToken());
+            try (SshdSessionFactory sshSession = ssh ? sshSessionFactory(work.resolve("ssh").toFile(), context.getAccessToken()) : null) {
+                Map<String, Ref> refs = configure(Git.lsRemoteRepository().setRemote(source), sshSession, credentials)
+                        .setHeads(true).setTags(true).callAsMap();
+                Ref ref = refs.get(Constants.R_HEADS + branch);
+                if (ref == null) {
+                    ref = refs.get(Constants.R_TAGS + branch);
+                }
+                if (ref == null) {
+                    throw new IOException("Configured branch or tag does not exist");
+                }
+                ObjectId commit = ObjectId.fromString(sha);
+                ObjectId advertised = ref.getPeeledObjectId() == null ? ref.getObjectId() : ref.getPeeledObjectId();
+                if (commit.equals(advertised)) {
+                    return;
+                }
+                try (Git git = Git.init().setBare(true).setDirectory(work.resolve("git").toFile()).call()) {
+                    RefSpec branchOnly = new RefSpec("+" + ref.getName() + ":refs/terrakube/required");
+                    for (boolean fullHistory : List.of(false, true)) {
+                        var fetch = configure(git.fetch(), sshSession, credentials).setRemote(source).setRefSpecs(branchOnly)
+                                .setTagOpt(TagOpt.NO_TAGS);
+                        if (fullHistory) {
+                            fetch.setUnshallow(true);
+                        } else {
+                            fetch.setDepth(32);
+                        }
+                        fetch.call();
+                        if (commitExists(git, sha)) {
+                            try (RevWalk walk = new RevWalk(git.getRepository())) {
+                                ObjectId tip = git.getRepository().resolve("refs/terrakube/required^{commit}");
+                                if (walk.isMergedInto(walk.parseCommit(commit), walk.parseCommit(tip))) {
+                                    return;
+                                }
+                            }
+                        }
+                        if (git.getRepository().getObjectDatabase().getShallowCommits().isEmpty()) {
+                            break;
+                        }
+                    }
+                }
+                throw new IOException("Commit is not on the configured branch");
+            }
+        } catch (IOException | GitAPIException e) {
+            throw new ExecutionException(new Throwable("Cannot verify commit " + sha + " on " + branch + ": " + e.getMessage(), e));
+        } finally {
+            if (work != null) {
                 FileUtils.deleteQuietly(work.toFile());
             }
         }
