@@ -11,11 +11,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
-import org.apache.commons.compress.compressors.gzip.GzipParameters;
 import org.apache.commons.io.FileUtils;
 import org.eclipse.jgit.api.CloneCommand;
 import org.eclipse.jgit.api.Git;
-import org.eclipse.jgit.api.ResetCommand.ResetType;
 import org.eclipse.jgit.api.TransportCommand;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.lib.Constants;
@@ -32,7 +30,6 @@ import org.eclipse.jgit.util.FS;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -51,7 +48,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
-import java.util.zip.Deflater;
 
 @Slf4j
 @Service
@@ -168,33 +164,42 @@ public class RunnerSourceService {
             SshdSessionFactory sessionFactory = ssh ? sshSessionFactory(sshFolder, context.getAccessToken()) : null;
             CredentialsProvider credentials = ssh ? null : credentials(context.getVcsType(), context.getConnectionType(), context.getAccessToken());
             try {
-                timings.start("refLookup");
-                String branchRef = branchRef(context, sessionFactory, credentials);
-                timings.start("shallowClone");
-                CloneCommand clone = configure(Git.cloneRepository(), sessionFactory, credentials)
-                        .setURI(context.getSource())
-                        .setDirectory(repository)
-                        .setBranch(context.getBranch())
-                        .setNoCheckout(context.getCommitId() != null && COMMIT_ID.matcher(context.getCommitId()).matches())
-                        .setCloneSubmodules(false)
-                        .setDepth(1)
-                        .setBranchesToClone(List.of(branchRef));
-                try (Git git = clone.call()) {
-                    timings.start("resolveCommit");
-                    String commitId = checkout(git, context, sessionFactory, credentials, timings);
-                    timings.start("recordCommit");
-                    if (Files.exists(repository.toPath().resolve(".gitmodules"), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                        throw new IOException("Hardened source checkout requires a repository without submodules");
+                String commitId;
+                if (context.getSource().startsWith("https://") || context.getSource().startsWith("http://")) {
+                    timings.start("sparseCheckout");
+                    // The installation credential was issued for the workspace repository.
+                    var sourceCredentials = job.getOverrideSource() == null || context.getSource().equals(job.getWorkspace().getSource())
+                            ? credentials : null;
+                    commitId = new SparseHttpCheckout(work, context.getSource(), sourceCredentials)
+                            .checkout(context.getBranch(), context.getCommitId());
+                } else {
+                    timings.start("refLookup");
+                    String branchRef = branchRef(context, sessionFactory, credentials);
+                    timings.start("shallowClone");
+                    CloneCommand clone = configure(Git.cloneRepository(), sessionFactory, credentials)
+                            .setURI(context.getSource())
+                            .setDirectory(repository)
+                            .setBranch(context.getBranch())
+                            .setCloneSubmodules(false)
+                            .setDepth(1)
+                            .setBranchesToClone(List.of(branchRef));
+                    try (Git git = clone.call()) {
+                        timings.start("resolveCommit");
+                        commitId = checkout(git, context, sessionFactory, credentials, timings);
                     }
-                    Path commitFile = repository.toPath().resolve("commitHash.info");
-                    Files.deleteIfExists(commitFile);
-                    Files.writeString(commitFile, commitId, StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE_NEW);
-                    if (job.getCommitId() == null || job.getCommitId().isBlank()) {
-                        job.setCommitId(commitId);
-                        jobRepository.save(job);
-                    }
-                    context.setCommitId(commitId);
                 }
+                timings.start("recordCommit");
+                if (Files.exists(repository.toPath().resolve(".gitmodules"), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IOException("Hardened source checkout requires a repository without submodules");
+                }
+                Path commitFile = repository.toPath().resolve("commitHash.info");
+                Files.deleteIfExists(commitFile);
+                Files.writeString(commitFile, commitId, StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE_NEW);
+                if (job.getCommitId() == null || job.getCommitId().isBlank()) {
+                    job.setCommitId(commitId);
+                    jobRepository.save(job);
+                }
+                context.setCommitId(commitId);
             } finally {
                 if (sessionFactory != null) {
                     sessionFactory.close();
@@ -240,19 +245,7 @@ public class RunnerSourceService {
                 }
             }
             timings.start("checkout");
-            if (COMMIT_ID.matcher(commitId).matches()) {
-                // The clone has refs but an empty index. Detach at the pin before populating
-                // the worktree, so a pin behind the branch tip leaves the branch ref intact.
-                var head = git.getRepository().updateRef(Constants.HEAD, true);
-                head.setNewObjectId(ObjectId.fromString(commitId));
-                switch (head.forceUpdate()) {
-                    case NEW, FAST_FORWARD, FORCED, NO_CHANGE -> { }
-                    default -> throw new IOException("Cannot detach HEAD at " + commitId + ": " + head.getResult());
-                }
-                git.reset().setMode(ResetType.HARD).call();
-            } else {
-                git.checkout().setName(commitId).call();
-            }
+            git.checkout().setName(commitId).call();
         }
         ObjectId head = git.getRepository().resolve(Constants.HEAD);
         return head == null ? "" : head.getName();
@@ -327,10 +320,7 @@ public class RunnerSourceService {
 
     private static byte[] archive(Path root, SourceTimings timings) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        GzipParameters gzip = new GzipParameters();
-        gzip.setCompressionLevel(Deflater.BEST_SPEED);
-        try (TarArchiveOutputStream tar = new TarArchiveOutputStream(
-                new BufferedOutputStream(new GzipCompressorOutputStream(bytes, gzip), 64 * 1024));
+        try (TarArchiveOutputStream tar = new TarArchiveOutputStream(new GzipCompressorOutputStream(bytes));
              Stream<Path> files = Files.walk(root)) {
             tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
             for (Path path : (Iterable<Path>) files.sorted()::iterator) {
