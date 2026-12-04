@@ -123,13 +123,25 @@ class RunnerSourceServiceTest {
         job.setId(7);
         job.setCommitId("pinned");
         service.prepare(job, context("main", firstCommit));
-        assertThat(unpack(storedArchive()).get("main.tf")).contains("\"a\"");
+        Map<String, String> files = unpack(storedArchive());
+        assertThat(files.get("main.tf")).contains("\"a\"");
+        assertThat(files.get(".git/HEAD").trim()).isEqualTo(firstCommit);
+        assertThat(files.get(".git/refs/heads/main").trim()).isEqualTo(secondCommit);
         assertThat(job.getCommitId()).isEqualTo("pinned");
 
         reset(storage);
         when(storage.getContentFile(anyString())).thenReturn(new byte[0]);
         service.prepare(new Job(), context("v1", null));
         assertThat(unpack(storedArchive()).get("main.tf")).contains("\"a\"");
+    }
+
+    @Test
+    void aPinnedCheckoutMaterializesTheTreeEvenWhenThePinIsTheBranchTip() throws Exception {
+        service.prepare(new Job(), context("main", secondCommit));
+        Map<String, String> files = unpack(storedArchive());
+        assertThat(files.get("main.tf")).contains("\"b\"");
+        assertThat(files.get("run.sh")).startsWith("x:");
+        assertThat(files.get(".git/HEAD").trim()).isEqualTo(secondCommit);
     }
 
     @Test

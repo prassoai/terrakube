@@ -11,13 +11,16 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
+import org.apache.commons.compress.compressors.gzip.GzipParameters;
 import org.apache.commons.io.FileUtils;
 import org.eclipse.jgit.api.CloneCommand;
 import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.api.ResetCommand.ResetType;
 import org.eclipse.jgit.api.TransportCommand;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.lib.RefUpdate;
 import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.transport.RefSpec;
 import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
@@ -30,6 +33,7 @@ import org.eclipse.jgit.util.FS;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -48,6 +52,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import java.util.zip.Deflater;
 
 @Slf4j
 @Service
@@ -171,6 +176,7 @@ public class RunnerSourceService {
                         .setURI(context.getSource())
                         .setDirectory(repository)
                         .setBranch(context.getBranch())
+                        .setNoCheckout(context.getCommitId() != null && COMMIT_ID.matcher(context.getCommitId()).matches())
                         .setCloneSubmodules(false)
                         .setDepth(1)
                         .setBranchesToClone(List.of(branchRef));
@@ -235,7 +241,19 @@ public class RunnerSourceService {
                 }
             }
             timings.start("checkout");
-            git.checkout().setName(commitId).call();
+            if (COMMIT_ID.matcher(commitId).matches()) {
+                // The clone has refs but an empty index. Detach at the pin before populating
+                // the worktree, so a pin behind the branch tip leaves the branch ref intact.
+                RefUpdate head = git.getRepository().updateRef(Constants.HEAD, true);
+                head.setNewObjectId(ObjectId.fromString(commitId));
+                switch (head.forceUpdate()) {
+                    case NEW, FAST_FORWARD, FORCED, NO_CHANGE -> { }
+                    default -> throw new IOException("Cannot detach HEAD at " + commitId + ": " + head.getResult());
+                }
+                git.reset().setMode(ResetType.HARD).call();
+            } else {
+                git.checkout().setName(commitId).call();
+            }
         }
         ObjectId head = git.getRepository().resolve(Constants.HEAD);
         return head == null ? "" : head.getName();
@@ -310,7 +328,10 @@ public class RunnerSourceService {
 
     private static byte[] archive(Path root, SourceTimings timings) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (TarArchiveOutputStream tar = new TarArchiveOutputStream(new GzipCompressorOutputStream(bytes));
+        GzipParameters gzip = new GzipParameters();
+        gzip.setCompressionLevel(Deflater.BEST_SPEED);
+        try (TarArchiveOutputStream tar = new TarArchiveOutputStream(
+                new BufferedOutputStream(new GzipCompressorOutputStream(bytes, gzip), 64 * 1024));
              Stream<Path> files = Files.walk(root)) {
             tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
             for (Path path : (Iterable<Path>) files.sorted()::iterator) {
