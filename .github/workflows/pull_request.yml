@@ -26,6 +26,7 @@ jobs:
       - name: Check single-domain route table
         run: python3 scripts/check-route-table.py
       - name: Cache SonarCloud packages
+        if: ${{ !github.event.repository.fork }}
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/.sonar/cache
@@ -38,7 +39,7 @@ jobs:
           key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
           restore-keys: ${{ runner.os }}-m2
       - name: Build Terrakube
-        if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+        if: ${{ !github.event.repository.fork && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
         run: mvn -B verify --file pom.xml org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.projectKey=AzBuilder_azb-server -Dspring-boot.build-image.skip=true
         env:
           USER_NAME: ${{ secrets.USER_NAME }}
@@ -46,5 +47,5 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.ACCESS_TOKEN }}
       - name: Build Terrakube from Fork
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !github.event.pull_request.draft }}
-        run: mvn clean install -Dspring-boot.build-image.skip=true
+        if: ${{ github.event.repository.fork || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) }}
+        run: mvn -B verify --file pom.xml -Dspring-boot.build-image.skip=true
