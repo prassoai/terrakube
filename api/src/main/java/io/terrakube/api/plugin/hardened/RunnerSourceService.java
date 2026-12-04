@@ -172,32 +172,42 @@ public class RunnerSourceService {
             SshdSessionFactory sessionFactory = ssh ? sshSessionFactory(sshFolder, context.getAccessToken()) : null;
             CredentialsProvider credentials = ssh ? null : credentials(context.getVcsType(), context.getConnectionType(), context.getAccessToken());
             try {
-                timings.start("refLookup");
-                String branchRef = branchRef(context, sessionFactory, credentials);
-                timings.start("shallowClone");
-                CloneCommand clone = configure(Git.cloneRepository(), sessionFactory, credentials)
-                        .setURI(context.getSource())
-                        .setDirectory(repository)
-                        .setBranch(context.getBranch())
-                        .setCloneSubmodules(false)
-                        .setDepth(1)
-                        .setBranchesToClone(List.of(branchRef));
-                try (Git git = clone.call()) {
-                    timings.start("resolveCommit");
-                    String commitId = checkout(git, context, sessionFactory, credentials, timings);
-                    timings.start("recordCommit");
-                    if (Files.exists(repository.toPath().resolve(".gitmodules"), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                        throw new IOException("Hardened source checkout requires a repository without submodules");
+                String commitId;
+                if (context.getSource().startsWith("https://") || context.getSource().startsWith("http://")) {
+                    timings.start("sparseCheckout");
+                    // The installation credential was issued for the workspace repository.
+                    var sourceCredentials = job.getOverrideSource() == null || context.getSource().equals(job.getWorkspace().getSource())
+                            ? credentials : null;
+                    commitId = new SparseHttpCheckout(work, context.getSource(), sourceCredentials)
+                            .checkout(context.getBranch(), context.getCommitId());
+                } else {
+                    timings.start("refLookup");
+                    String branchRef = branchRef(context, sessionFactory, credentials);
+                    timings.start("shallowClone");
+                    CloneCommand clone = configure(Git.cloneRepository(), sessionFactory, credentials)
+                            .setURI(context.getSource())
+                            .setDirectory(repository)
+                            .setBranch(context.getBranch())
+                            .setCloneSubmodules(false)
+                            .setDepth(1)
+                            .setBranchesToClone(List.of(branchRef));
+                    try (Git git = clone.call()) {
+                        timings.start("resolveCommit");
+                        commitId = checkout(git, context, sessionFactory, credentials, timings);
                     }
-                    Path commitFile = repository.toPath().resolve("commitHash.info");
-                    Files.deleteIfExists(commitFile);
-                    Files.writeString(commitFile, commitId, StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE_NEW);
-                    if (job.getCommitId() == null || job.getCommitId().isBlank()) {
-                        job.setCommitId(commitId);
-                        jobRepository.save(job);
-                    }
-                    context.setCommitId(commitId);
                 }
+                timings.start("recordCommit");
+                if (Files.exists(repository.toPath().resolve(".gitmodules"), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IOException("Hardened source checkout requires a repository without submodules");
+                }
+                Path commitFile = repository.toPath().resolve("commitHash.info");
+                Files.deleteIfExists(commitFile);
+                Files.writeString(commitFile, commitId, StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE_NEW);
+                if (job.getCommitId() == null || job.getCommitId().isBlank()) {
+                    job.setCommitId(commitId);
+                    jobRepository.save(job);
+                }
+                context.setCommitId(commitId);
             } finally {
                 if (sessionFactory != null) {
                     sessionFactory.close();
