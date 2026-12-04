@@ -40,9 +40,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.security.PublicKey;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -81,16 +83,34 @@ public class RunnerSourceService {
     }
 
     public void prepare(Job job, ExecutorContext context) throws ExecutionException {
-        rebindReferencedPlan(job, context);
-        if (!"policyEvaluation".equals(context.getType()) && content(context.getJobId()).length == 0) {
-            byte[] archive = "remote-content".equals(context.getBranch()) ? uploadedConfiguration(context) : clone(job, context);
-            storageTypeService.createContentFile(contentId(context.getJobId()), new ByteArrayInputStream(archive));
+        SourceTimings timings = new SourceTimings();
+        boolean completed = false;
+        try {
+            rebindReferencedPlan(job, context);
+            if (!"policyEvaluation".equals(context.getType())) {
+                timings.start("lookup");
+                if (content(context.getJobId()).length == 0) {
+                    byte[] archive;
+                    if ("remote-content".equals(context.getBranch())) {
+                        timings.start("readUploadedConfiguration");
+                        archive = uploadedConfiguration(context);
+                    } else {
+                        archive = clone(job, context, timings);
+                    }
+                    timings.compressedBytes = archive.length;
+                    timings.start("upload");
+                    storageTypeService.createContentFile(contentId(context.getJobId()), new ByteArrayInputStream(archive));
+                }
+            }
+            context.setAccessToken(null);
+            context.setModuleSshKey(null);
+            context.setConnectionType(null);
+            context.setVcsType("PUBLIC");
+            CREDENTIAL_VARIABLES.forEach(context.getEnvironmentVariables()::remove);
+            completed = true;
+        } finally {
+            timings.report(context.getJobId(), context.getStepId(), completed);
         }
-        context.setAccessToken(null);
-        context.setModuleSshKey(null);
-        context.setConnectionType(null);
-        context.setVcsType("PUBLIC");
-        CREDENTIAL_VARIABLES.forEach(context.getEnvironmentVariables()::remove);
     }
 
     void rebindReferencedPlan(Job job, ExecutorContext context) {
@@ -133,9 +153,10 @@ public class RunnerSourceService {
         return archive;
     }
 
-    byte[] clone(Job job, ExecutorContext context) throws ExecutionException {
+    private byte[] clone(Job job, ExecutorContext context, SourceTimings timings) throws ExecutionException {
         Path work = null;
         try {
+            timings.start("setup");
             work = Files.createTempDirectory("terrakube-runner-source");
             File repository = work.resolve("repository").toFile();
             File sshFolder = work.resolve("ssh").toFile();
@@ -143,7 +164,9 @@ public class RunnerSourceService {
             SshdSessionFactory sessionFactory = ssh ? sshSessionFactory(sshFolder, context.getAccessToken()) : null;
             CredentialsProvider credentials = ssh ? null : credentials(context.getVcsType(), context.getConnectionType(), context.getAccessToken());
             try {
+                timings.start("refLookup");
                 String branchRef = branchRef(context, sessionFactory, credentials);
+                timings.start("shallowClone");
                 CloneCommand clone = configure(Git.cloneRepository(), sessionFactory, credentials)
                         .setURI(context.getSource())
                         .setDirectory(repository)
@@ -152,7 +175,9 @@ public class RunnerSourceService {
                         .setDepth(1)
                         .setBranchesToClone(List.of(branchRef));
                 try (Git git = clone.call()) {
-                    String commitId = checkout(git, context, sessionFactory, credentials);
+                    timings.start("resolveCommit");
+                    String commitId = checkout(git, context, sessionFactory, credentials, timings);
+                    timings.start("recordCommit");
                     if (Files.exists(repository.toPath().resolve(".gitmodules"), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                         throw new IOException("Hardened source checkout requires a repository without submodules");
                     }
@@ -170,12 +195,14 @@ public class RunnerSourceService {
                     sessionFactory.close();
                 }
             }
-            return archive(repository.toPath());
+            timings.start("archive");
+            return archive(repository.toPath(), timings);
         } catch (IOException | GitAPIException e) {
             throw new ExecutionException(new Throwable("Unable to fetch the workspace source for job " + context.getJobId()
                     + ": " + e.getMessage(), e));
         } finally {
             if (work != null) {
+                timings.start("cleanup");
                 FileUtils.deleteQuietly(work.toFile());
             }
         }
@@ -194,17 +221,20 @@ public class RunnerSourceService {
     }
 
     private String checkout(Git git, ExecutorContext context, SshdSessionFactory sessionFactory,
-                            CredentialsProvider credentials) throws GitAPIException, IOException {
+                            CredentialsProvider credentials, SourceTimings timings) throws GitAPIException, IOException {
         String commitId = context.getCommitId();
         if (commitId != null && !commitId.isBlank()) {
             if (COMMIT_ID.matcher(commitId).matches() && !commitExists(git, commitId)) {
+                timings.start("fetchCommit");
                 try {
                     configure(git.fetch(), sessionFactory, credentials).setRemote("origin")
                             .setRefSpecs(new RefSpec(commitId)).setDepth(1).call();
                 } catch (GitAPIException e) {
+                    timings.start("unshallow");
                     configure(git.fetch(), sessionFactory, credentials).setRemote("origin").setUnshallow(true).call();
                 }
             }
+            timings.start("checkout");
             git.checkout().setName(commitId).call();
         }
         ObjectId head = git.getRepository().resolve(Constants.HEAD);
@@ -278,7 +308,7 @@ public class RunnerSourceService {
                 .build(new JGitKeyCache());
     }
 
-    static byte[] archive(Path root) throws IOException {
+    private static byte[] archive(Path root, SourceTimings timings) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (TarArchiveOutputStream tar = new TarArchiveOutputStream(new GzipCompressorOutputStream(bytes));
              Stream<Path> files = Files.walk(root)) {
@@ -294,11 +324,44 @@ public class RunnerSourceService {
                 }
                 tar.putArchiveEntry(entry);
                 if (Files.isRegularFile(path)) {
-                    Files.copy(path, tar);
+                    long copied = Files.copy(path, tar);
+                    if (name.startsWith(".git/") || name.equals(".git")) {
+                        timings.gitBytes += copied;
+                    } else {
+                        timings.worktreeBytes += copied;
+                    }
                 }
                 tar.closeArchiveEntry();
             }
         }
         return bytes.toByteArray();
+    }
+
+    private static final class SourceTimings {
+        private final Map<String, Long> phasesMs = new LinkedHashMap<>();
+        private final long started = System.nanoTime();
+        private long phaseStarted = started;
+        private String phase = "rebindPlan";
+        private long gitBytes;
+        private long worktreeBytes;
+        private long compressedBytes;
+
+        void start(String nextPhase) {
+            phaseStarted = finishPhase();
+            phase = nextPhase;
+        }
+
+        private long finishPhase() {
+            long now = System.nanoTime();
+            phasesMs.put(phase, TimeUnit.NANOSECONDS.toMillis(now - phaseStarted));
+            return now;
+        }
+
+        void report(String jobId, String stepId, boolean completed) {
+            long totalMs = TimeUnit.NANOSECONDS.toMillis(finishPhase() - started);
+            log.info("Runner source preparation job={} step={} completed={} totalMs={} phasesMs={} gitBytes={} worktreeBytes={} compressedBytes={}",
+                    jobId, stepId, completed, totalMs, phasesMs,
+                    gitBytes, worktreeBytes, compressedBytes);
+        }
     }
 }
