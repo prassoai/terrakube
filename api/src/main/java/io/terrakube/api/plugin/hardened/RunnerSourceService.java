@@ -20,7 +20,6 @@ import org.eclipse.jgit.api.TransportCommand;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
-import org.eclipse.jgit.lib.RefUpdate;
 import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.transport.RefSpec;
 import org.eclipse.jgit.transport.sshd.ServerKeyDatabase;
@@ -244,7 +243,7 @@ public class RunnerSourceService {
             if (COMMIT_ID.matcher(commitId).matches()) {
                 // The clone has refs but an empty index. Detach at the pin before populating
                 // the worktree, so a pin behind the branch tip leaves the branch ref intact.
-                RefUpdate head = git.getRepository().updateRef(Constants.HEAD, true);
+                var head = git.getRepository().updateRef(Constants.HEAD, true);
                 head.setNewObjectId(ObjectId.fromString(commitId));
                 switch (head.forceUpdate()) {
                     case NEW, FAST_FORWARD, FORCED, NO_CHANGE -> { }
