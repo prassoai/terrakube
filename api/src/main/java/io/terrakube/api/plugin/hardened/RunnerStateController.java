@@ -154,12 +154,12 @@ public class RunnerStateController {
     }
 
     @PutMapping(value = "/output", consumes = MediaType.ALL_VALUE)
-    public ResponseEntity<Void> uploadOutput(@AuthenticationPrincipal Jwt jwt, @RequestBody byte[] output) {
+    public ResponseEntity<Void> uploadOutput(@AuthenticationPrincipal Jwt jwt, @RequestBody(required = false) byte[] output) {
         RunnerScope scope = RunnerScope.of(jwt);
         if (!guard.stepStartingOrRunning(jwt.getClaims())) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
-        storageTypeService.uploadStepOutput(scope.organizationId(), scope.jobId(), scope.stepId(), output);
+        storageTypeService.uploadStepOutput(scope.organizationId(), scope.jobId(), scope.stepId(), output == null ? new byte[0] : output);
         return ResponseEntity.ok().build();
     }
 

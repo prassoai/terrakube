@@ -14,6 +14,10 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.security.oauth2.jwt.Jwt;
 
 import java.time.Duration;
@@ -25,6 +29,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SuppressWarnings({"rawtypes", "unchecked"})
 class RunnerStateControllerTest {
@@ -51,6 +57,24 @@ class RunnerStateControllerTest {
         when(guard.stepRunning(any())).thenReturn(true);
         when(guard.stepStartingOrRunning(any())).thenReturn(true);
         when(guard.canWriteState(any())).thenReturn(true);
+    }
+
+    @Test
+    void aSilentStepCanUploadItsEmptyLogWhileActive() throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
+        try {
+            mvc.perform(put("/tfstate/v1/runner/output").contentType("application/octet-stream"))
+                    .andExpect(status().isOk());
+            when(guard.stepStartingOrRunning(jwt.getClaims())).thenReturn(false);
+            mvc.perform(put("/tfstate/v1/runner/output").contentType("application/octet-stream"))
+                    .andExpect(status().isForbidden());
+            verify(storage).uploadStepOutput("org", "7", stepId, new byte[0]);
+            verifyNoMoreInteractions(storage);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
     }
 
     @Test
