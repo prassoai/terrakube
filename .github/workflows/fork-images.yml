@@ -52,9 +52,9 @@ jobs:
           USER ${RUNTIME_USER}
           DOCKERFILE
           done
-          docker run --rm --entrypoint /cnb/lifecycle/launcher "api-server:$GITHUB_SHA" sh -ec '
-            printf "capabilities\n\n" | git remote-https origin https://localhost/ | grep -qx fetch
-          '
+          printf 'capabilities\n\n' |
+            docker run --rm -i --entrypoint /usr/bin/git "api-server:$GITHUB_SHA" remote-https origin https://localhost/ |
+            grep -Fx fetch
       - name: Publish images
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
