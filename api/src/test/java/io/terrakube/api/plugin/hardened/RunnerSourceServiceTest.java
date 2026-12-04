@@ -6,6 +6,7 @@ import io.terrakube.api.plugin.storage.StorageTypeService;
 import io.terrakube.api.plugin.vcs.provider.azdevops.AzDevOpsTokenService;
 import io.terrakube.api.repository.JobRepository;
 import io.terrakube.api.rs.job.Job;
+import io.terrakube.api.rs.workspace.Workspace;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
@@ -138,6 +139,54 @@ class RunnerSourceServiceTest {
         service.prepare(new Job(), context("main", null));
         verify(storage, never()).createContentFile(anyString(), any());
         assertThat(service.content("7")).containsExactly(1);
+    }
+
+    @Test
+    void ancestryBeyondTheShallowWindowIsChecked() throws Exception {
+        try (Git git = Git.open(origin.toFile())) {
+            for (int i = 0; i < 35; i++) {
+                git.commit().setAllowEmpty(true).setMessage("advance " + i).setAuthor("t", "t@t").call();
+            }
+        }
+        ExecutorContext apply = cachedApply(firstCommit, "main");
+        service.prepare(workspaceJob(), apply);
+        assertThat(apply.getVerifiedBranchCommit()).isEqualTo(firstCommit);
+    }
+
+    @Test
+    void aCachedPlanMayApplyAfterTheBranchAdvances() throws Exception {
+        ExecutorContext apply = cachedApply(firstCommit, "main");
+
+        service.prepare(workspaceJob(), apply);
+
+        assertThat(apply.getVerifiedBranchCommit()).isEqualTo(firstCommit);
+        assertThat(apply.getAccessToken()).isNull();
+        verify(storage, never()).createContentFile(anyString(), any());
+    }
+
+    @Test
+    void aCachedArchiveDoesNotAuthorizeAnOffBranchCommit() {
+        ExecutorContext apply = cachedApply(secondCommit, "v1");
+
+        assertThatThrownBy(() -> service.prepare(workspaceJob(), apply))
+                .isInstanceOf(ExecutionException.class).hasRootCauseMessage("Commit is not on the configured branch");
+        assertThat(apply.getVerifiedBranchCommit()).isNull();
+    }
+
+    private Job workspaceJob() {
+        Workspace workspace = new Workspace();
+        workspace.setSource(origin.toUri().toString());
+        Job job = new Job();
+        job.setWorkspace(workspace);
+        return job;
+    }
+
+    private ExecutorContext cachedApply(String pin, String requiredBranch) {
+        when(storage.getContentFile("runner-job-7")).thenReturn(new byte[]{1});
+        ExecutorContext apply = context("main", pin);
+        apply.setType("terraformApply");
+        apply.setRequireCommitOnBranch(requiredBranch);
+        return apply;
     }
 
     @Test

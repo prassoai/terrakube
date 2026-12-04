@@ -96,7 +96,7 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
             } else if (RunnerTokenHolder.isSet()) {
                 downloadRunnerConfiguration(workspaceCloneFolder);
                 if (!"remote-content".equals(terraformJob.getBranch())) {
-                    requireCommitOnBranch(workspaceCloneFolder, terraformJob);
+                    verifyRunnerArchive(workspaceCloneFolder, terraformJob);
                 }
             } else if (!terraformJob.getBranch().equals("remote-content")) {
                 downloadWorkspaceGit(workspaceCloneFolder, terraformJob);
@@ -132,6 +132,20 @@ public class SetupWorkspaceImpl implements SetupWorkspace {
             return workspaceCloneFolder;
         } catch (Exception e) {
             throw new WorkspaceException(e);
+        }
+    }
+
+    private void verifyRunnerArchive(File directory, TerraformJob job) throws GitAPIException, IOException {
+        String verified = job.getVerifiedBranchCommit();
+        if (verified == null) {
+            requireCommitOnBranch(directory, job);
+            return;
+        }
+        try (Git git = Git.open(directory)) {
+            ObjectId head = git.getRepository().resolve(Constants.HEAD);
+            if (head == null || !head.name().equalsIgnoreCase(verified)) {
+                throw new IOException("Workspace archive does not match the commit verified by the API");
+            }
         }
     }
 

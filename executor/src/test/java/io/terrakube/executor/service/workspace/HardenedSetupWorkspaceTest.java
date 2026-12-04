@@ -9,6 +9,7 @@ import io.terrakube.executor.service.workspace.security.WorkspaceSecurity;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
+import org.eclipse.jgit.api.Git;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -34,6 +36,7 @@ class HardenedSetupWorkspaceTest {
     Path home;
 
     HttpServer server;
+    byte[] archive;
     String previousHome;
     List<String> authorizations = new CopyOnWriteArrayList<>();
     TerrakubeClient terrakubeClient = mock(TerrakubeClient.class);
@@ -42,7 +45,7 @@ class HardenedSetupWorkspaceTest {
     void setup() throws Exception {
         previousHome = System.getProperty("user.home");
         System.setProperty("user.home", home.toString());
-        byte[] archive = archive("main.tf", "resource \"terraform_data\" \"a\" {}");
+        archive = archive("main.tf", "resource \"terraform_data\" \"a\" {}");
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/tfstate/v1/runner/configuration", exchange -> {
             authorizations.add(exchange.getRequestHeaders().getFirst("Authorization"));
@@ -63,8 +66,46 @@ class HardenedSetupWorkspaceTest {
 
     @Test
     void hardenedRunnersUseTheApiPreparedSourceInsteadOfCloning() throws Exception {
+        SetupWorkspaceImpl setup = setupWorkspace();
+        TerraformJob job = job();
+
+        File folder = setup.prepareWorkspace(job);
+
+        assertThat(Files.readString(folder.toPath().resolve("main.tf"))).contains("terraform_data");
+        assertThat(authorizations).containsExactly("Bearer runner.jwt.token");
+        verifyNoInteractions(terrakubeClient);
+    }
+
+    @Test
+    void anApplyChecksTheVerifiedPinAgainstTheDownloadedArchive() throws Exception {
+        Path source = home.resolve("origin");
+        String commit;
+        try (Git git = Git.init().setDirectory(source.toFile()).call()) {
+            commit = git.commit().setAllowEmpty(true).setMessage("plan").setAuthor("t", "t@t").call().name();
+        }
+        Path bundle = home.resolve("source.tar.gz");
+        try (var paths = Files.walk(source)) {
+            new TarGzArchiver().create(bundle.toFile(), source.toFile(), paths.filter(Files::isRegularFile).map(Path::toFile).toList());
+        }
+        archive = Files.readAllBytes(bundle);
+        TerraformJob job = job();
+        job.setType("terraformApply");
+        job.setRequireCommitOnBranch("main");
+        job.setVerifiedBranchCommit(commit);
+        SetupWorkspaceImpl setup = setupWorkspace();
+
+        assertThat(setup.prepareWorkspace(job)).isDirectory();
+        job.setVerifiedBranchCommit("0000000000000000000000000000000000000000");
+        assertThatThrownBy(() -> setup.prepareWorkspace(job))
+                .hasRootCauseMessage("Workspace archive does not match the commit verified by the API");
+    }
+
+    private SetupWorkspaceImpl setupWorkspace() {
         String apiUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
-        SetupWorkspaceImpl setup = new SetupWorkspaceImpl(mock(WorkspaceSecurity.class), true, mock(TerraformExecutor.class), apiUrl, terrakubeClient, new TarGzArchiver());
+        return new SetupWorkspaceImpl(mock(WorkspaceSecurity.class), true, mock(TerraformExecutor.class), apiUrl, terrakubeClient, new TarGzArchiver());
+    }
+
+    private TerraformJob job() {
         TerraformJob job = new TerraformJob();
         job.setOrganizationId("o");
         job.setWorkspaceId("w");
@@ -75,12 +116,7 @@ class HardenedSetupWorkspaceTest {
         job.setSource("git://unreachable.invalid/repo.git");
         job.setVcsType("PUBLIC");
         job.setEnvironmentVariables(new HashMap<>());
-
-        File folder = setup.prepareWorkspace(job);
-
-        assertThat(Files.readString(folder.toPath().resolve("main.tf"))).contains("terraform_data");
-        assertThat(authorizations).containsExactly("Bearer runner.jwt.token");
-        verifyNoInteractions(terrakubeClient);
+        return job;
     }
 
     private static byte[] archive(String name, String content) throws Exception {
