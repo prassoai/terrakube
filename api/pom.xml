@@ -55,7 +55,6 @@
                         <pullPolicy>IF_NOT_PRESENT</pullPolicy>
                         <builder>${buildpack.builder}</builder>
                         <buildpacks>
-                            <buildpack>paketobuildpacks/apt:0.3.0</buildpack>
                             <buildpack>${buildpack.java}</buildpack>
                             <buildpack>${buildpack.telemetry}</buildpack>
                         </buildpacks>
@@ -64,8 +63,6 @@
                         </bindings>
                         <env>
                             <BP_OPENTELEMETRY_ENABLED>true</BP_OPENTELEMETRY_ENABLED>
-                            <BP_APT_PACKAGES>git</BP_APT_PACKAGES>
-                            <BPE_DEFAULT_GIT_EXEC_PATH>/layers/paketo-buildpacks_apt/apt/usr/lib/git-core</BPE_DEFAULT_GIT_EXEC_PATH>
                             <BP_JVM_VERSION>25</BP_JVM_VERSION>
                             <!-- Paketo otherwise calculates -XX:MaxDirectMemorySize=10M, too small for Netty 4.2 (see docs/ops/jvm-direct-memory.md).
                                  Prepended, so a value in a runtime JAVA_TOOL_OPTIONS comes later and wins. -->
