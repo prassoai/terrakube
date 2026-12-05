@@ -384,6 +384,50 @@ public class EphemeralExecutorServiceTest {
         assertEquals("4Gi", container.getResources().getLimits().get("ephemeral-storage").toString());
     }
 
+    /**
+     * An operator sizes every standard job from the API's configuration, so workspaces need no
+     * EPHEMERAL_* variables for the executor to get the resources it needs.
+     */
+    @Test
+    public void sizesAStandardJobFromTheInstanceConfiguration() throws ExecutionException {
+        config.setCpuRequest("4");
+        config.setMemoryRequest("8Gi");
+        config.setStorageRequest("6Gi");
+        config.setCpuLimit("4");
+        config.setMemoryLimit("8Gi");
+        config.setStorageLimit("6Gi");
+
+        subject().send(job(), context());
+
+        verify(namespaced, times(1)).resource(job.capture());
+        Container container = job.getValue().getSpec().getTemplate().getSpec().getContainers().getFirst();
+        assertEquals(Map.of("cpu", new Quantity("4"), "memory", new Quantity("8Gi"), "ephemeral-storage", new Quantity("6Gi")),
+                container.getResources().getRequests());
+        assertEquals(Map.of("cpu", new Quantity("4"), "memory", new Quantity("8Gi"), "ephemeral-storage", new Quantity("6Gi")),
+                container.getResources().getLimits());
+    }
+
+    /**
+     * A workspace variable replaces the instance value for its own resource only, so a workspace
+     * that raises its memory keeps the operator's CPU and storage sizing.
+     */
+    @Test
+    public void aWorkspaceVariableReplacesOnlyItsOwnResource() throws ExecutionException {
+        config.setCpuRequest("4");
+        config.setMemoryRequest("8Gi");
+        config.setMemoryLimit("8Gi");
+        ExecutorContext context = context();
+        context.getEnvironmentVariables().put("EPHEMERAL_MEMORY_REQUEST", "16Gi");
+        context.getEnvironmentVariables().put("EPHEMERAL_MEMORY_LIMIT", "16Gi");
+
+        subject().send(job(), context);
+
+        verify(namespaced, times(1)).resource(job.capture());
+        Container container = job.getValue().getSpec().getTemplate().getSpec().getContainers().getFirst();
+        assertEquals(Map.of("cpu", new Quantity("4"), "memory", new Quantity("16Gi")), container.getResources().getRequests());
+        assertEquals(Map.of("memory", new Quantity("16Gi")), container.getResources().getLimits());
+    }
+
     @Test
     public void setStorageResourcesOnly() throws ExecutionException {
         ExecutorContext context = context();

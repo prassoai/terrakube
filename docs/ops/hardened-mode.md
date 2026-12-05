@@ -68,6 +68,7 @@ from workspace, collection or global variables.
 | `TerrakubeRunnerConfigMap` | yes | ConfigMap with the runner's non-secret settings, see below |
 | `ExecutorEphemeralNamespace`, `ExecutorEphemeralImage` | yes | As for ephemeral executors |
 | `ExecutorEphemeralActiveDeadlineSeconds` | yes | Must not exceed the token lifetime, so a runner never outlives its token |
+| `ExecutorEphemeral{Cpu,Memory,Storage}{Request,Limit}` | no | Runner container resources, as for ephemeral executors. Unset resources take the cluster's defaults. |
 
 The API needs, on top of the ephemeral executor RBAC, `get/create/update/patch/delete` on `secrets`
 in the runner namespace, and network access to the VCS providers (it clones the sources).
