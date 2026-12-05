@@ -34,12 +34,14 @@ public class EphemeralExecutorService {
     private static final String PVC_CLAIM_NAME = "PVC_CLAIM_NAME";
     private static final String POD_SECURITY_CONTEXT = "EPHEMERAL_CONFIG_POD_SECURITY_CONTEXT";
     private static final String SECURITY_CONTEXT = "EPHEMERAL_CONFIG_SECURITY_CONTEXT";
-    private static final String EPHEMERAL_CPU_REQUEST = "EPHEMERAL_CPU_REQUEST";
-    private static final String EPHEMERAL_MEMORY_REQUEST = "EPHEMERAL_MEMORY_REQUEST";
-    private static final String EPHEMERAL_STORAGE_REQUEST = "EPHEMERAL_STORAGE_REQUEST";
-    private static final String EPHEMERAL_CPU_LIMIT = "EPHEMERAL_CPU_LIMIT";
-    private static final String EPHEMERAL_MEMORY_LIMIT = "EPHEMERAL_MEMORY_LIMIT";
-    private static final String EPHEMERAL_STORAGE_LIMIT = "EPHEMERAL_STORAGE_LIMIT";
+    private static final Map<String, String> REQUEST_VARIABLES = Map.of(
+            "cpu", "EPHEMERAL_CPU_REQUEST",
+            "memory", "EPHEMERAL_MEMORY_REQUEST",
+            "ephemeral-storage", "EPHEMERAL_STORAGE_REQUEST");
+    private static final Map<String, String> LIMIT_VARIABLES = Map.of(
+            "cpu", "EPHEMERAL_CPU_LIMIT",
+            "memory", "EPHEMERAL_MEMORY_LIMIT",
+            "ephemeral-storage", "EPHEMERAL_STORAGE_LIMIT");
     private static final String EPHEMERAL_JOB_ENV_VARS = "EPHEMERAL_JOB_ENV_VARS";
     private static final String LABELS = "EPHEMERAL_CONFIG_LABELS";
     private static final String ENVFROM_CONFIG_MAP = "EPHEMERAL_CONFIG_ENVFROM_CONFIG_MAP";
@@ -356,41 +358,6 @@ public class EphemeralExecutorService {
             }
         }
 
-        Optional<String> cpuRequestOpt = Optional.ofNullable(executorContext.getEnvironmentVariables().get(EPHEMERAL_CPU_REQUEST));
-        Optional<String> memoryRequestOpt = Optional.ofNullable(executorContext.getEnvironmentVariables().get(EPHEMERAL_MEMORY_REQUEST));
-        Optional<String> storageRequestOpt = Optional.ofNullable(executorContext.getEnvironmentVariables().get(EPHEMERAL_STORAGE_REQUEST));
-        Optional<String> cpuLimitOpt = Optional.ofNullable(executorContext.getEnvironmentVariables().get(EPHEMERAL_CPU_LIMIT));
-        Optional<String> memoryLimitOpt = Optional.ofNullable(executorContext.getEnvironmentVariables().get(EPHEMERAL_MEMORY_LIMIT));
-        Optional<String> storageLimitOpt = Optional.ofNullable(executorContext.getEnvironmentVariables().get(EPHEMERAL_STORAGE_LIMIT));
-
-        ResourceRequirementsBuilder resourceBuilder = new ResourceRequirementsBuilder();
-        boolean hasResources = false;
-
-        if (cpuRequestOpt.isPresent()) {
-            resourceBuilder.addToRequests("cpu", new Quantity(cpuRequestOpt.get()));
-            hasResources = true;
-        }
-        if (memoryRequestOpt.isPresent()) {
-            resourceBuilder.addToRequests("memory", new Quantity(memoryRequestOpt.get()));
-            hasResources = true;
-        }
-        if (storageRequestOpt.isPresent()) {
-            resourceBuilder.addToRequests("ephemeral-storage", new Quantity(storageRequestOpt.get()));
-            hasResources = true;
-        }
-        if (cpuLimitOpt.isPresent()) {
-            resourceBuilder.addToLimits("cpu", new Quantity(cpuLimitOpt.get()));
-            hasResources = true;
-        }
-        if (memoryLimitOpt.isPresent()) {
-            resourceBuilder.addToLimits("memory", new Quantity(memoryLimitOpt.get()));
-            hasResources = true;
-        }
-        if (storageLimitOpt.isPresent()) {
-            resourceBuilder.addToLimits("ephemeral-storage", new Quantity(storageLimitOpt.get()));
-            hasResources = true;
-        }
-
         Optional<String> labelsInfo = Optional.ofNullable(executorContext.getEnvironmentVariables().getOrDefault(LABELS, null));
         Map<String, String> labels = new HashMap<>();
         log.info("Custom Labels: {}", labelsInfo.isPresent());
@@ -424,7 +391,7 @@ public class EphemeralExecutorService {
                 .withEnv(executorEnvVarFlags)
                 .withVolumeMounts(volumeMounts)
                 .withSecurityContext(securityContext)
-                .withResources(hasResources ? resourceBuilder.build() : null)
+                .withResources(resources(ephemeralConfiguration, executorContext.getEnvironmentVariables()))
                 .endContainer()
                 .withRestartPolicy("Never")
                 .withTerminationGracePeriodSeconds(ephemeralConfiguration.getTerminationGracePeriodSeconds())
@@ -469,13 +436,6 @@ public class EphemeralExecutorService {
         labels.put("terrakube.io/workspace", executorContext.getWorkspaceId());
         labels.put(HARDENED_LABEL, "true");
 
-        String storage = hardenedModeProperties.getRunnerEphemeralStorage();
-        ResourceRequirements resources = storage == null || storage.isBlank() ? null
-                : new ResourceRequirementsBuilder()
-                        .addToRequests("ephemeral-storage", new Quantity(storage))
-                        .addToLimits("ephemeral-storage", new Quantity(storage))
-                        .build();
-
         return new JobBuilder()
                 .withApiVersion("batch/v1")
                 .withNewMetadata()
@@ -500,7 +460,8 @@ public class EphemeralExecutorService {
                 .addNewContainer()
                 .withName("executor")
                 .withImage(ephemeralConfiguration.getImage())
-                .withResources(resources)
+                // Workspace variables size only standard jobs: a hardened runner's pod is the operator's.
+                .withResources(resources(ephemeralConfiguration, Map.of()))
                 .addNewEnvFrom()
                 .withNewConfigMapRef().withName(hardenedModeProperties.getRunnerConfigMap()).withOptional(false).endConfigMapRef()
                 .endEnvFrom()
@@ -604,6 +565,27 @@ public class EphemeralExecutorService {
             return message != null && message.contains("exceeded quota");
         }
         return false;
+    }
+
+    /**
+     * The executor container's resources: the instance's configured requests and limits, each
+     * replaced by the workspace variable for the same resource when one is set. Null when neither
+     * sets anything, leaving the pod's size to the cluster.
+     */
+    private static ResourceRequirements resources(EphemeralConfiguration configuration, Map<String, String> variables) {
+        Map<String, Quantity> requests = quantities(configuration.requests(), REQUEST_VARIABLES, variables);
+        Map<String, Quantity> limits = quantities(configuration.limits(), LIMIT_VARIABLES, variables);
+        return requests.isEmpty() && limits.isEmpty() ? null
+                : new ResourceRequirementsBuilder().withRequests(requests).withLimits(limits).build();
+    }
+
+    private static Map<String, Quantity> quantities(Map<String, String> configured, Map<String, String> variableNames,
+                                                    Map<String, String> variables) {
+        Map<String, Quantity> quantities = new HashMap<>();
+        configured.forEach((resource, value) -> quantities.put(resource, new Quantity(value)));
+        variableNames.forEach((resource, name) -> Optional.ofNullable(variables.get(name))
+                .ifPresent(value -> quantities.put(resource, new Quantity(value))));
+        return quantities;
     }
 
     private Map<String, String> parseKeyValueString(String input) {

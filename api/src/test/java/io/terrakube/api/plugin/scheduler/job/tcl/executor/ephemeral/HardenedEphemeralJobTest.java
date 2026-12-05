@@ -3,6 +3,7 @@ package io.terrakube.api.plugin.scheduler.job.tcl.executor.ephemeral;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.kubernetes.api.model.PodSpec;
+import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.terrakube.api.plugin.hardened.HardenedModeProperties;
@@ -105,6 +106,29 @@ class HardenedEphemeralJobTest {
         assertEquals(3600L, job.getSpec().getActiveDeadlineSeconds());
         assertEquals("true", job.getMetadata().getLabels().get(EphemeralExecutorService.HARDENED_LABEL));
         verifyNoInteractions(client);
+    }
+
+    /**
+     * A hardened runner takes its size from the operator alone. Workspace code runs in that pod,
+     * so a workspace must not be able to grow it beyond what the operator provisioned for.
+     */
+    @Test
+    void sizesTheRunnerFromTheInstanceConfigurationOnly() throws Exception {
+        config.setCpuRequest("4");
+        config.setMemoryRequest("8Gi");
+        config.setStorageRequest("6Gi");
+        config.setStorageLimit("6Gi");
+        Map<String, String> oversized = Map.of(
+                "EPHEMERAL_CPU_REQUEST", "64",
+                "EPHEMERAL_MEMORY_LIMIT", "512Gi",
+                "EPHEMERAL_STORAGE_LIMIT", "1Ti");
+
+        Container container = new EphemeralExecutorService(client, config, null, hardened)
+                .buildHardenedJob("job-1", context(oversized)).getSpec().getTemplate().getSpec().getContainers().get(0);
+
+        assertEquals(Map.of("cpu", new Quantity("4"), "memory", new Quantity("8Gi"), "ephemeral-storage", new Quantity("6Gi")),
+                container.getResources().getRequests());
+        assertEquals(Map.of("ephemeral-storage", new Quantity("6Gi")), container.getResources().getLimits());
     }
 
     @Test

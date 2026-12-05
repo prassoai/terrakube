@@ -76,6 +76,9 @@ rules:
 | `io.terrakube.executor.ephemeral.backoffLimit` | `ExecutorEphemeralBackoffLimit` | Unset (K8s default `6`) | Optional Kubernetes `Job.spec.backoffLimit` |
 | `io.terrakube.executor.ephemeral.ttlSecondsAfterFinished` | `ExecutorEphemeralTtlSecondsAfterFinished` | `30` | Seconds before Kubernetes deletes finished Jobs |
 | `io.terrakube.executor.ephemeral.terminationGracePeriodSeconds` | `ExecutorEphemeralTerminationGracePeriodSeconds` | `60` | Pod `terminationGracePeriodSeconds` |
+| `io.terrakube.executor.ephemeral.cpuRequest` / `cpuLimit` | `ExecutorEphemeralCpuRequest` / `ExecutorEphemeralCpuLimit` | Unset | Executor container CPU for every ephemeral Job, hardened or not |
+| `io.terrakube.executor.ephemeral.memoryRequest` / `memoryLimit` | `ExecutorEphemeralMemoryRequest` / `ExecutorEphemeralMemoryLimit` | Unset | Executor container memory for every ephemeral Job |
+| `io.terrakube.executor.ephemeral.storageRequest` / `storageLimit` | `ExecutorEphemeralStorageRequest` / `ExecutorEphemeralStorageLimit` | Unset | Executor container ephemeral storage for every ephemeral Job |
 | `io.terrakube.executor.ephemeral.nodeSelector.*` | `-Dio.terrakube.executor.ephemeral.nodeSelector.<key>=<value>` | None | Default node selector key-value pairs |
 
 ---
@@ -84,6 +87,8 @@ rules:
 These variables can be set in the workspace (or global variables) with category `ENV`:
 
 #### 1. Resource Requests & Limits
+Each variable replaces the instance's `ExecutorEphemeral*` value for its resource on a standard job. Hardened jobs ignore these variables and use only the instance values. The API refuses to start when an instance value is not a non-negative Kubernetes quantity or a request exceeds its limit.
+
 | Variable | Format / Example | Target Resource |
 | :--- | :--- | :--- |
 | `EPHEMERAL_CPU_REQUEST` | `100m`, `1` | `resources.requests.cpu` |
